@@ -1,8 +1,14 @@
 const fs = require('fs');
 const path = require('path');
-const { buildYukiMenuHeader } = require('../utils/menuHeader');
 
-function getTotalUsersCount() {
+function getSystemPanel(sock) {
+    let version = '3.0';
+    try {
+        const pkg = require(path.join(process.cwd(), 'package.json'));
+        if (pkg?.version) version = String(pkg.version);
+    } catch {}
+
+    let usersCount = 0;
     const candidateFiles = [
         path.join(process.cwd(), 'database', 'users.json'),
         path.join(process.cwd(), 'data', 'users.json'),
@@ -13,12 +19,47 @@ function getTotalUsersCount() {
         try {
             if (!fs.existsSync(filePath)) continue;
             const raw = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-            if (Array.isArray(raw)) return raw.length;
-            if (raw && typeof raw === 'object') return Object.keys(raw).length;
+            if (Array.isArray(raw)) {
+                usersCount = raw.length;
+                break;
+            }
+            if (raw && typeof raw === 'object') {
+                usersCount = Object.keys(raw).length;
+                break;
+            }
         } catch {}
     }
 
-    return 0;
+    const now = new Date();
+    const dayPart = new Intl.DateTimeFormat('en-GB', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        timeZone: 'America/Bogota'
+    }).format(now);
+    const timePart = new Intl.DateTimeFormat('en-US', {
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: true,
+        timeZone: 'America/Bogota'
+    }).format(now);
+
+    const mode = (sock?.isSubBot || sock?.user?.isSubBot) ? 'Sub-Bot' : 'Principal';
+    const system = 'cloud';
+    const users = Number(usersCount || 0).toLocaleString('en-US');
+    const api = process.env.ALYACORE_API_URL || 'https://api.alyacore.xyz';
+
+    return [
+        '🌸 ⋆｡˚ ⋆ YUKI • PANEL DEL SISTEMA ⋆｡˚ ⋆ 🌸',
+        '✦ Estudio : InKra Studios',
+        `✦ Modo    : ${mode}`,
+        `✦ Versión : ${version}`,
+        `✦ Entorno : ${system}`,
+        `✦ Hora    : ${dayPart} | ${timePart}`,
+        `✦ Usuarios: ${users}`,
+        `✦ API     : ${api}`,
+        '──────────────────────────────'
+    ].join('\n');
 }
 
 module.exports = {
@@ -28,24 +69,15 @@ module.exports = {
     description: 'Muestra el menú principal con imagen y luego envía la nota de video PTV.',
 
     async execute(sock, m, args) {
-        if (m.isProcessed) return;
-        m.isProcessed = true;
+    if (m.isProcessed) return;
+    m.isProcessed = true;
 
-        const jid = m.key.remoteJid;
-        const mentionJid = m.key.participant || m.key.remoteJid;
-        const userTag = mentionJid.split('@')[0];
+    const jid = m.key.remoteJid;
+    const mentionJid = m.key.participant || m.key.remoteJid;
+    const userTag = mentionJid.split('@')[0];
+    const systemPanel = getSystemPanel(sock);
 
-        const usersCount = getTotalUsersCount();
-        const isSubBot = Boolean(sock?.isSubBot || sock?.user?.isSubBot);
-        const systemPanel = buildYukiMenuHeader({
-            developer: 'InKra Studios',
-            isSubBot,
-            usersCount,
-            apiUrl: process.env.ALYACORE_API_URL || 'https://api.alyacore.xyz',
-            timeZone: 'America/Bogota'
-        });
-
-        const menuHeader = `🌸 ˚୨୧⋆｡˚ ⋆ YUKI ⋆ ˚｡⋆୨୧˚ 🌸
+    const menuHeader = `🌸 ˚୨୧⋆｡˚ ⋆ YUKI ⋆ ˚｡⋆୨୧˚ 🌸
 ¿Holaaa? ¿Eres tú, @${userTag}? ¡Qué alegría verte!
 
 Soy Orihime, y este es mi cuadernito de
@@ -155,12 +187,12 @@ ${systemPanel}
 ♡ Saca una verdad o un reto rápido para animar el chat
 ✦ !chisme / !boladecristal
 ♡ Lanza una predicción chistosa sobre lo que pasará en el chat
-✦ !duelofrase / !vs
-♡ Enfrenta dos opciones o frases separadas por "|" y declara un ganador
-✦ !ruletafrase / !azar
-♡ Elige una opción al azar entre varias separadas por coma o "|"
-✦ !cadena / !cadenapalabras
-♡ Inicia una cadena de palabras en el grupo (cada palabra empieza con la última letra de la anterior)
+
+🍡 Juegos rápidos en grupo
+✦ !quien / !voto
+♡ Lanza una votación rápida de etiqueta o pregunta en el grupo
+✦ !pista / !adivina
+♡ Lanza una adivinanza rápida en el grupo; el primero en acertar gana
 
 🍡 Para cuidar tu grupito - Grupo
 ✦ !promote / !promover / !admin
@@ -851,21 +883,22 @@ No te vayas, ¿sí? Te quiero mucho, de verdad.
 https://whatsapp.com/channel/0029Vb9AOpk9WtC12RHEEj0Y
 🍡 Canal que Yuki patrocina - Duvalin:
 https://whatsapp.com/channel/0029Vb92LdaCnA7rdqUbdw38`;
-
-        const fullMenuText = menuHeader + menuBody;
+        
+const fullMenuText = menuHeader + menuBody;
 
         try {
-            // 1. Enviar el menú con imagen (Asegúrate de tener la imagen en media/banner.png)
-            const imagePath = path.join(process.cwd(), 'media', 'banner.png');
+            // 1. Enviar el menú con imagen (Asegúrate de tener la imagen en media/menu.jpg o cámbiale el nombre)
+            const imagePath = path.join(process.cwd(), 'media', 'banner.png'); // Cambia por tu imagen del menú
 
             if (fs.existsSync(imagePath)) {
                 const imageBuffer = await fs.promises.readFile(imagePath);
                 await sock.sendMessage(jid, {
-                    image: imageBuffer,
-                    caption: fullMenuText,
-                    mentions: [mentionJid]
-                }, { quoted: m });
+    image: imageBuffer,
+    caption: fullMenuText,
+    mentions: [mentionJid]
+}, { quoted: m });
             } else {
+                // Si no hay imagen, manda solo el texto de respaldo
                 await sock.sendMessage(jid, { text: fullMenuText }, { quoted: m });
             }
 
@@ -881,6 +914,7 @@ https://whatsapp.com/channel/0029Vb92LdaCnA7rdqUbdw38`;
             } else {
                 console.warn('⚠️ No se encontró el archivo media/Orihime edit.mp4 para el PTV');
             }
+
         } catch (error) {
             console.error('Error en el comando menu:', error.message);
         }
