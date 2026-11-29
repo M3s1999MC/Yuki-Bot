@@ -1,4 +1,3 @@
-const { downloadMediaMessage } = require('@whiskeysockets/baileys');
 const { makeStickerWithAudio } = require('../../utils/stickerMaker');
 const { resolveMedia } = require('../../utils/mediaSource');
 const { trackBotSentMessage } = require('../../handlers/aiChat');
@@ -27,6 +26,8 @@ module.exports = {
         try {
             await sock.sendPresenceUpdate?.('composing', jid).catch(() => {});
 
+            // Baileys es ESM: en Node 20 no se puede usar require() en el nivel superior.
+            const { downloadMediaMessage } = await import('@whiskeysockets/baileys');
             const buffer = await downloadMediaMessage(
                 media.source,
                 'buffer',
