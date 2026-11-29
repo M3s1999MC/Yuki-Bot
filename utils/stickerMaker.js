@@ -24,6 +24,33 @@ function runFfmpeg(args) {
     });
 }
 
+// Intentos de compresión para que el sticker animado quepa en el límite de WhatsApp.
+const VIDEO_ATTEMPTS = [
+    { fps: 10, quality: 65, seconds: 8 },
+    { fps: 8, quality: 45, seconds: 6 },
+    { fps: 6, quality: 30, seconds: 5 },
+    { fps: 5, quality: 20, seconds: 4 }
+];
+
+async function encodeAnimatedWebp(input, out, { fps, quality, seconds }) {
+    await runFfmpeg([
+        '-y', '-i', input, '-t', String(seconds), '-an', '-vf',
+        `fps=${fps},scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000`,
+        '-loop', '0', '-c:v', 'libwebp', '-quality', String(quality), '-preset', 'default', out
+    ]);
+    return fs.promises.readFile(out);
+}
+
+async function makeAnimatedWebp(input, dir) {
+    const out = path.join(dir, 'sticker.webp');
+    let last;
+    for (const attempt of VIDEO_ATTEMPTS) {
+        last = await encodeAnimatedWebp(input, out, attempt);
+        if (last.length > 0 && last.length <= MAX_STICKER_BYTES) return last;
+    }
+    return last;
+}
+
 async function makeSticker(buffer, { video = false } = {}) {
     if (!Buffer.isBuffer(buffer) || buffer.length === 0 || buffer.length > MAX_INPUT_BYTES) {
         throw new Error('El archivo está vacío o supera el límite de 20 MB.');
@@ -32,15 +59,9 @@ async function makeSticker(buffer, { video = false } = {}) {
     if (video) {
         const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'yuki-sticker-'));
         const input = path.join(dir, 'input-video');
-        const out = path.join(dir, 'sticker.webp');
         try {
             await fs.promises.writeFile(input, buffer);
-            await runFfmpeg([
-                '-y', '-i', input, '-t', '8', '-an', '-vf',
-                'fps=10,scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000',
-                '-loop', '0', '-c:v', 'libwebp', '-quality', '65', '-preset', 'default', out
-            ]);
-            output = await fs.promises.readFile(out);
+            output = await makeAnimatedWebp(input, dir);
         } finally {
             await fs.promises.rm(dir, { recursive: true, force: true }).catch(() => {});
         }
@@ -57,6 +78,40 @@ async function makeSticker(buffer, { video = false } = {}) {
     // Normaliza el resultado y rechaza formatos que no sean imágenes válidas.
     await sharp(output).metadata();
     return output;
+}
+
+/**
+ * Convierte un video en sticker animado y extrae su pista de audio.
+ * WhatsApp no permite sonido dentro de un sticker, así que el audio se devuelve
+ * aparte (ogg/opus) para enviarlo junto al sticker. `audio` es null si el video no tiene sonido.
+ */
+async function makeStickerWithAudio(buffer) {
+    if (!Buffer.isBuffer(buffer) || buffer.length === 0 || buffer.length > MAX_INPUT_BYTES) {
+        throw new Error('El archivo está vacío o supera el límite de 20 MB.');
+    }
+    const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'yuki-sa-'));
+    const input = path.join(dir, 'input-video');
+    const audioOut = path.join(dir, 'audio.ogg');
+    try {
+        await fs.promises.writeFile(input, buffer);
+        const sticker = await makeAnimatedWebp(input, dir);
+        if (!sticker?.length || sticker.length > MAX_STICKER_BYTES) {
+            throw new Error('El sticker generado supera el límite de 500 KB; prueba con un video más corto.');
+        }
+        await sharp(sticker, { animated: true }).metadata();
+
+        let audio = null;
+        try {
+            await runFfmpeg(['-y', '-i', input, '-t', '30', '-vn', '-c:a', 'libopus', '-b:a', '64k', audioOut]);
+            const data = await fs.promises.readFile(audioOut);
+            audio = data.length ? data : null;
+        } catch {
+            // Video sin pista de audio: se envía solo el sticker.
+        }
+        return { sticker, audio };
+    } finally {
+        await fs.promises.rm(dir, { recursive: true, force: true }).catch(() => {});
+    }
 }
 
 async function makeBratSticker(text) {
@@ -83,4 +138,4 @@ async function makeBratSticker(text) {
     return result;
 }
 
-module.exports = { makeSticker, makeBratSticker };
+module.exports = { makeSticker, makeStickerWithAudio, makeBratSticker };

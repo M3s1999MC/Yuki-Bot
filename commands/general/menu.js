@@ -523,6 +523,8 @@ https://whatsapp.com/channel/0029Vb92LdaCnA7rdqUbdw38
 🍡 Para hacer stickers bonitos - Stickers
 ✦ !sticker / !s
 ♡ Haz tu sticker
+✦ !sa / !saudio
+♡ Sticker animado + su audio
 ✦ !setmeta / !setstickermeta
 ♡ Tu pack y autor
 ✦ !delmeta / !delstickermeta

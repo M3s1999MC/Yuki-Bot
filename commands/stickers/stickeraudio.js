@@ -47,7 +47,7 @@ async function streamToBuffer(stream) {
 
 module.exports = {
     name: 'stickeraudio',
-    aliases: ['saudio', 'sconaudio', 'vaudio', 'gifaudio'],
+    aliases: ['sconaudio', 'vaudio', 'gifaudio'],
     category: 'stickers',
     description: 'Genera un clip animado en bucle con audio a partir de un video sin límite de duración.',
 
