@@ -5,7 +5,7 @@ const { trackBotSentMessage } = require('../../handlers/aiChat');
 
 module.exports = {
     name: 'sa',
-    aliases: ['saudio'],
+    aliases: ['saudio', 'stickeraudio', 'sconaudio'],
     category: 'stickers',
     description: 'Convierte un video en sticker animado y envía su audio justo después.',
 
