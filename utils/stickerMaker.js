@@ -54,14 +54,18 @@ async function encodeAnimatedWebp(input, out, { fps, quality, seconds }) {
     return fs.promises.readFile(out);
 }
 
+// Devuelve el webp y los segundos del intento que se usó (el audio del sticker con sonido
+// debe durar lo mismo que la animación para que no se desfase al repetirse).
 async function makeAnimatedWebp(input, dir) {
     const out = path.join(dir, 'sticker.webp');
     let last;
+    let seconds = VIDEO_ATTEMPTS[0].seconds;
     for (const attempt of VIDEO_ATTEMPTS) {
         last = await encodeAnimatedWebp(input, out, attempt);
-        if (last.length > 0 && last.length <= MAX_STICKER_BYTES) return last;
+        seconds = attempt.seconds;
+        if (last.length > 0 && last.length <= MAX_STICKER_BYTES) break;
     }
-    return last;
+    return { buffer: last, seconds };
 }
 
 async function makeSticker(buffer, { video = false } = {}) {
@@ -74,7 +78,7 @@ async function makeSticker(buffer, { video = false } = {}) {
         const input = path.join(dir, 'input-video');
         try {
             await fs.promises.writeFile(input, buffer);
-            output = await makeAnimatedWebp(input, dir);
+            output = (await makeAnimatedWebp(input, dir)).buffer;
         } finally {
             await fs.promises.rm(dir, { recursive: true, force: true }).catch(() => {});
         }
@@ -95,8 +99,9 @@ async function makeSticker(buffer, { video = false } = {}) {
 
 /**
  * Convierte un video en sticker animado y extrae su pista de audio.
- * WhatsApp no permite sonido dentro de un sticker, así que el audio se devuelve
- * aparte (ogg/opus) para enviarlo junto al sticker. `audio` es null si el video no tiene sonido.
+ * Devuelve el audio aparte (ogg/opus) con la misma duración que la animación, para
+ * adjuntarlo al sticker como sticker con sonido (utils/soundSticker.js).
+ * `audio` es null si el video no tiene sonido.
  */
 async function makeStickerWithAudio(buffer) {
     if (!Buffer.isBuffer(buffer) || buffer.length === 0 || buffer.length > MAX_INPUT_BYTES) {
@@ -107,7 +112,7 @@ async function makeStickerWithAudio(buffer) {
     const audioOut = path.join(dir, 'audio.ogg');
     try {
         await fs.promises.writeFile(input, buffer);
-        const sticker = await makeAnimatedWebp(input, dir);
+        const { buffer: sticker, seconds } = await makeAnimatedWebp(input, dir);
         if (!sticker?.length || sticker.length > MAX_STICKER_BYTES) {
             throw new Error('El sticker generado supera el límite de 500 KB; prueba con un video más corto.');
         }
@@ -115,7 +120,7 @@ async function makeStickerWithAudio(buffer) {
 
         let audio = null;
         try {
-            await runFfmpeg(['-y', '-i', input, '-t', '30', '-vn', '-c:a', 'libopus', '-b:a', '64k', audioOut]);
+            await runFfmpeg(['-y', '-i', input, '-t', String(seconds), '-vn', '-c:a', 'libopus', '-b:a', '48k', audioOut]);
             const data = await fs.promises.readFile(audioOut);
             audio = data.length ? data : null;
         } catch {

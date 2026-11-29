@@ -1,12 +1,13 @@
 const { makeStickerWithAudio } = require('../../utils/stickerMaker');
 const { resolveMedia } = require('../../utils/mediaSource');
+const { sendSoundSticker } = require('../../utils/soundSticker');
 const { trackBotSentMessage } = require('../../handlers/aiChat');
 
 module.exports = {
     name: 'sa',
     aliases: ['saudio', 'stickeraudio', 'sconaudio'],
     category: 'stickers',
-    description: 'Convierte un video en sticker animado y envía su audio justo después.',
+    description: 'Convierte un video en sticker animado con sonido (sticker con audio de WhatsApp).',
 
     async execute(sock, m, args = []) {
         const jid = m?.key?.remoteJid;
@@ -36,18 +37,26 @@ module.exports = {
             );
             const { sticker, audio } = await makeStickerWithAudio(buffer);
 
-            // WhatsApp no admite sonido dentro de un sticker: se envía el sticker animado
-            // y a continuación el audio original del video.
+            // Sticker con sonido nativo de WhatsApp: el audio viaja dentro del sticker.
+            let note = null;
+            if (!audio) {
+                note = '🔇 Ese video no tiene audio, así que quedó como sticker animado normal.';
+            } else {
+                try {
+                    const sent = await sendSoundSticker(sock, jid, sticker, audio, { quoted: m });
+                    trackBotSentMessage?.(sent?.key);
+                    return;
+                } catch (nativeErr) {
+                    console.error('[sa] Falló el envío del sticker con sonido:', nativeErr.stack || nativeErr.message || nativeErr);
+                    note = '⚠️ No pude adjuntarle el audio al sticker, así que lo mandé sin sonido.';
+                }
+            }
+
             const sentSticker = await sock.sendMessage(jid, { sticker }, { quoted: m });
             trackBotSentMessage?.(sentSticker?.key);
-
-            if (audio) {
-                const sentAudio = await sock.sendMessage(
-                    jid,
-                    { audio, mimetype: 'audio/ogg; codecs=opus', ptt: false },
-                    { quoted: m }
-                );
-                trackBotSentMessage?.(sentAudio?.key);
+            if (note) {
+                const sentNote = await sock.sendMessage(jid, { text: note }, { quoted: m });
+                trackBotSentMessage?.(sentNote?.key);
             }
         } catch (err) {
             console.error('[sa] Error creando sticker con audio:', err.message || err);
