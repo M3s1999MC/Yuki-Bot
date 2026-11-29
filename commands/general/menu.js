@@ -1,5 +1,25 @@
 const fs = require('fs');
 const path = require('path');
+const { buildYukiMenuHeader } = require('../utils/menuHeader');
+
+function getTotalUsersCount() {
+    const candidateFiles = [
+        path.join(process.cwd(), 'database', 'users.json'),
+        path.join(process.cwd(), 'data', 'users.json'),
+        path.join(process.cwd(), 'users.json')
+    ];
+
+    for (const filePath of candidateFiles) {
+        try {
+            if (!fs.existsSync(filePath)) continue;
+            const raw = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+            if (Array.isArray(raw)) return raw.length;
+            if (raw && typeof raw === 'object') return Object.keys(raw).length;
+        } catch {}
+    }
+
+    return 0;
+}
 
 module.exports = {
     name: 'yukimenu',
@@ -8,14 +28,24 @@ module.exports = {
     description: 'Muestra el menú principal con imagen y luego envía la nota de video PTV.',
 
     async execute(sock, m, args) {
-    if (m.isProcessed) return;
-    m.isProcessed = true;
+        if (m.isProcessed) return;
+        m.isProcessed = true;
 
-    const jid = m.key.remoteJid;
-    const mentionJid = m.key.participant || m.key.remoteJid;
-    const userTag = mentionJid.split('@')[0];
+        const jid = m.key.remoteJid;
+        const mentionJid = m.key.participant || m.key.remoteJid;
+        const userTag = mentionJid.split('@')[0];
 
-    const menuHeader = `🌸 ˚୨୧⋆｡˚ ⋆ YUKI ⋆ ˚｡⋆୨୧˚ 🌸
+        const usersCount = getTotalUsersCount();
+        const isSubBot = Boolean(sock?.isSubBot || sock?.user?.isSubBot);
+        const systemPanel = buildYukiMenuHeader({
+            developer: 'InKra Studios',
+            isSubBot,
+            usersCount,
+            apiUrl: process.env.ALYACORE_API_URL || 'https://api.alyacore.xyz',
+            timeZone: 'America/Bogota'
+        });
+
+        const menuHeader = `🌸 ˚୨୧⋆｡˚ ⋆ YUKI ⋆ ˚｡⋆୨୧˚ 🌸
 ¿Holaaa? ¿Eres tú, @${userTag}? ¡Qué alegría verte!
 
 Soy Orihime, y este es mi cuadernito de
@@ -31,6 +61,8 @@ comandos. Si te pierdes, dime y yo te ayudo,
 https://whatsapp.com/channel/0029Vb9AOpk9WtC12RHEEj0Y
 🍡 Canal que patrocinamos con amor:
 https://whatsapp.com/channel/0029Vb92LdaCnA7rdqUbdw38
+
+${systemPanel}
 
 ━━━━━━━━━━ 🌸 ━━━━━━━━━━\n`;
 
@@ -123,12 +155,12 @@ https://whatsapp.com/channel/0029Vb92LdaCnA7rdqUbdw38
 ♡ Saca una verdad o un reto rápido para animar el chat
 ✦ !chisme / !boladecristal
 ♡ Lanza una predicción chistosa sobre lo que pasará en el chat
-
-🍡 Juegos rápidos en grupo
-✦ !quien / !voto
-♡ Lanza una votación rápida de etiqueta o pregunta en el grupo
-✦ !pista / !adivina
-♡ Lanza una adivinanza rápida en el grupo; el primero en acertar gana
+✦ !duelofrase / !vs
+♡ Enfrenta dos opciones o frases separadas por "|" y declara un ganador
+✦ !ruletafrase / !azar
+♡ Elige una opción al azar entre varias separadas por coma o "|"
+✦ !cadena / !cadenapalabras
+♡ Inicia una cadena de palabras en el grupo (cada palabra empieza con la última letra de la anterior)
 
 🍡 Para cuidar tu grupito - Grupo
 ✦ !promote / !promover / !admin
@@ -819,22 +851,21 @@ No te vayas, ¿sí? Te quiero mucho, de verdad.
 https://whatsapp.com/channel/0029Vb9AOpk9WtC12RHEEj0Y
 🍡 Canal que Yuki patrocina - Duvalin:
 https://whatsapp.com/channel/0029Vb92LdaCnA7rdqUbdw38`;
-        
-const fullMenuText = menuHeader + menuBody;
+
+        const fullMenuText = menuHeader + menuBody;
 
         try {
-            // 1. Enviar el menú con imagen (Asegúrate de tener la imagen en media/menu.jpg o cámbiale el nombre)
-            const imagePath = path.join(process.cwd(), 'media', 'banner.png'); // Cambia por tu imagen del menú
+            // 1. Enviar el menú con imagen (Asegúrate de tener la imagen en media/banner.png)
+            const imagePath = path.join(process.cwd(), 'media', 'banner.png');
 
             if (fs.existsSync(imagePath)) {
                 const imageBuffer = await fs.promises.readFile(imagePath);
                 await sock.sendMessage(jid, {
-    image: imageBuffer,
-    caption: fullMenuText,
-    mentions: [mentionJid]
-}, { quoted: m });
+                    image: imageBuffer,
+                    caption: fullMenuText,
+                    mentions: [mentionJid]
+                }, { quoted: m });
             } else {
-                // Si no hay imagen, manda solo el texto de respaldo
                 await sock.sendMessage(jid, { text: fullMenuText }, { quoted: m });
             }
 
@@ -850,7 +881,6 @@ const fullMenuText = menuHeader + menuBody;
             } else {
                 console.warn('⚠️ No se encontró el archivo media/Orihime edit.mp4 para el PTV');
             }
-
         } catch (error) {
             console.error('Error en el comando menu:', error.message);
         }
