@@ -7,9 +7,22 @@ const sharp = require('sharp');
 const MAX_INPUT_BYTES = 20 * 1024 * 1024;
 const MAX_STICKER_BYTES = 500 * 1024;
 
+// Orden: FFMPEG_PATH, binario incluido por npm (ffmpeg-static) y por último el ffmpeg del sistema.
+// Hostings como Render no traen ffmpeg instalado, por eso se incluye uno con el proyecto.
+function resolveFfmpegPath() {
+    if (process.env.FFMPEG_PATH) return process.env.FFMPEG_PATH;
+    try {
+        const bundled = require('ffmpeg-static');
+        if (bundled && fs.existsSync(bundled)) return bundled;
+    } catch {
+        // ffmpeg-static no está instalado: se usa el del sistema.
+    }
+    return process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg';
+}
+
 function runFfmpeg(args) {
     return new Promise((resolve, reject) => {
-        const child = spawn(process.env.FFMPEG_PATH || (process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'), args, { windowsHide: true, shell: false });
+        const child = spawn(resolveFfmpegPath(), args, { windowsHide: true, shell: false });
         let stderr = '';
         const timer = setTimeout(() => child.kill('SIGKILL'), 45_000);
         child.stderr.on('data', data => { stderr = (stderr + data.toString()).slice(-4000); });
