@@ -19,6 +19,74 @@ function pickField(data = {}, keys = [], fallback = '') {
     return fallback;
 }
 
+function queryGet(sql, params = []) {
+    return new Promise((resolve) => {
+        if (!db || typeof db.get !== 'function') return resolve(null);
+        db.get(sql, params, (err, row) => {
+            if (err) return resolve(null);
+            resolve(row || null);
+        });
+    });
+}
+
+function queryAll(sql, params = []) {
+    return new Promise((resolve) => {
+        if (!db || typeof db.all !== 'function') return resolve([]);
+        db.all(sql, params, (err, rows) => {
+            if (err || !Array.isArray(rows)) return resolve([]);
+            resolve(rows);
+        });
+    });
+}
+
+async function getRankPosition(targetJid, exp) {
+    const allUsers = await queryAll(`SELECT jid, exp FROM users`, []);
+    if (!allUsers.length) return 1;
+
+    const sorted = [...allUsers].sort((a, b) => Number(b?.exp || 0) - Number(a?.exp || 0));
+    const idx = sorted.findIndex((u) => normalizeJid(u?.jid || '') === targetJid);
+    if (idx >= 0) return idx + 1;
+
+    const higherCount = sorted.filter((u) => Number(u?.exp || 0) > Number(exp || 0)).length;
+    return higherCount + 1;
+}
+
+async function getHaremStats(targetJid) {
+    const userIdPart = targetJid.split('@')[0];
+
+    const fromUserHarem = await queryGet(
+        `SELECT COUNT(*) AS total, COALESCE(SUM(c.price), 0) AS valor
+         FROM user_harem uh
+         LEFT JOIN characters c ON c.id = uh.character_id
+         WHERE LOWER(TRIM(uh.user_jid)) IN (?, ?)`,
+        [targetJid, userIdPart]
+    );
+
+    if (fromUserHarem && Number(fromUserHarem.total || 0) > 0) {
+        return {
+            count: Number(fromUserHarem.total || 0),
+            value: Number(fromUserHarem.valor || 0)
+        };
+    }
+
+    const fromLegacyHarem = await queryGet(
+        `SELECT COUNT(*) AS total, COALESCE(SUM(value), 0) AS valor
+         FROM harem
+         WHERE LOWER(TRIM(owner_jid)) IN (?, ?)`,
+        [targetJid, userIdPart]
+    );
+
+    return {
+        count: Number(fromLegacyHarem?.total || 0),
+        value: Number(fromLegacyHarem?.valor || 0)
+    };
+}
+
+function formatNumber(num) {
+    const n = Number(num || 0);
+    return Number.isFinite(n) ? n.toLocaleString('es-ES') : '0';
+}
+
 module.exports = {
     name: 'profile',
     aliases: ['perfil'],
@@ -69,33 +137,67 @@ module.exports = {
             const gender = pickField(data, ['gender', 'genero', 'genre'], 'sin asignar');
             const bio = pickField(data, ['bio', 'biografia', 'description'], 'Sin asignar');
             const birthday = pickField(data, ['birthday', 'cumple', 'cumpleanos'], '??');
-            const level = pickField(data, ['level', 'lvl'], '?');
-            const exp = pickField(data, ['exp', 'xp'], '0');
+            const level = pickField(data, ['level', 'lvl'], '0');
+            const expNum = Math.max(0, Number(pickField(data, ['exp', 'xp'], '0')) || 0);
+            const exp = formatNumber(expNum);
 
-            const text = `⋆ . . ︵ ⌢ 
-            「✿」 Perfil de:
-            ∘ 𓆩 💎 ${displayName} ¿
-            ˚ ⋆*
-            
-            ⭐ Nivel: *${level}* · ✨ EXP: *${exp}*
+            const expStep = 100;
+            const progressCurrent = expNum % expStep;
+            const progressPercent = Math.min(100, Math.floor((progressCurrent / expStep) * 100));
+            const rankPos = await getRankPosition(target, expNum);
+            const haremStats = await getHaremStats(target);
 
-            ❀ Título: *${title}*
-            
-            casado💍 ︶: *${spouse}*
-            
-            🎂 Birthday : *${birthday}*
-            
-            ︶⏝ Game fav.🎮 ︶: *${gameFav}*
-            
-            🎵 Músic🤘: *${musicFav}*
-            
-            🎨 Pasatiempo: *${hobby}*
+            const wallet = Math.max(0, Number(data?.wallet || 0));
+            const bank = Math.max(0, Number(data?.bank || 0));
+            const coins = Math.max(0, Number(data?.coins || 0));
+            const balance = Math.max(0, Number(data?.balance || 0));
+            const totalBolivares = wallet + bank + coins + balance;
 
-            ✨ Intereses: *${interests}*
-            
-            ⏝ ⚥ género ⚥ : *${gender}*
-            
-            ♡ Biografía「✿: _${bio}_`;
+            const totalCommands = Math.max(
+                0,
+                Number(
+                    data?.commands_used ??
+                    data?.total_commands ??
+                    data?.commands ??
+                    expNum
+                )
+            );
+
+            const text = [
+                '⋆ . . ︵ ⌢',
+                '',
+                '「✿」 Perfil de:',
+                '',
+                `∘ 𓆩 💎 ${displayName} ¿`,
+                '',
+                '˚ ⋆*',
+                '',
+                `⭐ Nivel: *${level}* · ✨ EXP: *${exp}*`,
+                '',
+                `Progreso: *${progressCurrent} / ${expStep}* (*${progressPercent}%*) · Puesto: *#${formatNumber(rankPos)}*`,
+                '',
+                `❀ Título: *${title}*`,
+                '',
+                `casado💍 ︶: *${spouse}*`,
+                '',
+                `🎂 Birthday : *${birthday}*`,
+                '',
+                `︶⏝ Game fav.🎮 ︶: *${gameFav}*`,
+                '',
+                `🎵 Músic🤘: *${musicFav}*`,
+                '',
+                `🎨 Pasatiempo: *${hobby}*`,
+                '',
+                `✨ Intereses: *${interests}*`,
+                '',
+                `⏝ ⚥ género ⚥ : *${gender}*`,
+                '',
+                `Harem: *${formatNumber(haremStats.count)}* · Valor total: *${formatNumber(haremStats.value)}*`,
+                '',
+                `Bolívares totales: *${formatNumber(totalBolivares)}* · Comandos totales: *${formatNumber(totalCommands)}*`,
+                '',
+                `♡ Biografía「✿: _${bio}_`
+            ].join('\n');
 
             try {
                 const photoUrl = await sock.profilePictureUrl(target, 'image');
