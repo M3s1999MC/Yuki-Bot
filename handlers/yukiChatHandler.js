@@ -3,8 +3,13 @@ const OFFICIAL_META_JIDS = new Set([
     '0@s.whatsapp.net'
 ]);
 
-function detectMetaByJid(m) {
-    const rawJid = String(m?.key?.participant || m?.key?.remoteJid || '').trim();
+function detectMetaByJid(m, resolvedSender = '') {
+    const rawJid = String(
+        resolvedSender ||
+        m?.key?.participant ||
+        m?.key?.remoteJid ||
+        ''
+    ).trim();
     const normalizedJid = rawJid.toLowerCase();
 
     const isRealMetaAI =
@@ -55,69 +60,48 @@ function extractMentions(text, sender, fallbackJid) {
 }
 
 /**
- * Handler principal de charla para Yuki.
- * @param {object} sock - Socket de Baileys
- * @param {object} m - Mensaje entrante
- * @param {object} options
- * @param {function} options.generateReply - Función (promptText, contextData) => Promise<string>
- * @param {string} options.baseSystemPrompt - Tu prompt base de Yuki
+ * Envuelve tu función conversacional actual inyectando el contexto de Meta AI por JID
+ * y asegurando que el verdadero Meta AI nunca sea ignorado.
  */
-async function handleYukiChat(sock, m, { generateReply, baseSystemPrompt = '' }) {
+async function handleYukiChat(sock, m, body, safeReply, options = {}) {
     if (!m || m.key?.fromMe) return false;
 
     const remoteJid = m.key?.remoteJid;
     if (!remoteJid) return false;
 
-    const messageText = String(
-        m.message?.conversation ||
-        m.message?.extendedTextMessage?.text ||
-        m.message?.imageMessage?.caption ||
-        m.message?.videoMessage?.caption ||
-        ''
-    ).trim();
+    const sender = detectMetaByJid(m, options.senderJid);
+    const cleanBody = String(body || '').trim();
 
-    const sender = detectMetaByJid(m);
-
-    // Si es el verdadero Meta AI y el mensaje viene vacío (por ejemplo algún evento/nota), no lo ignores
-    if (!messageText && !sender.neverIgnore) return false;
+    if (!cleanBody && !sender.neverIgnore) return false;
 
     const senderContext = buildSenderContext(sender);
-    const fullPrompt = [
-        baseSystemPrompt.trim(),
-        senderContext,
-        `Mensaje de @${sender.tag || 'usuario'} (${sender.jid}): ${messageText || '[mensaje sin texto del verdadero Meta AI]'}`
-    ]
-        .filter(Boolean)
-        .join('\n\n');
+    const enrichedBody = cleanBody
+        ? `${senderContext}\n\nMensaje de @${sender.tag || 'usuario'}: ${cleanBody}`
+        : `${senderContext}\n\n[El verdadero Meta AI envió un mensaje o interacción sin texto]`;
 
-    if (typeof generateReply !== 'function') {
-        throw new Error('Falta pasar generateReply al handler de Yuki.');
+    if (typeof options.runConversationalAI !== 'function') {
+        throw new Error('Falta pasar runConversationalAI a handleYukiChat.');
     }
 
-    const replyText = await generateReply(fullPrompt, {
-        sender,
-        messageText,
-        remoteJid
-    });
+    await options.runConversationalAI(sock, m, enrichedBody, async (jid, content, sendOpts = {}) => {
+        const formatted = typeof content === 'string'
+            ? { text: content, mentions: extractMentions(content, sender, sender.jid) }
+            : {
+                ...content,
+                mentions: Array.from(new Set([
+                    ...(content?.mentions || []),
+                    ...extractMentions(content?.text || content?.caption || '', sender, sender.jid)
+                ]))
+            };
 
-    if (!replyText || !String(replyText).trim()) return false;
-
-    const finalText = String(replyText).trim();
-    const mentions = extractMentions(finalText, sender, sender.jid);
-
-    await sock.sendMessage(
-        remoteJid,
-        {
-            text: finalText,
-            mentions
-        },
-        { quoted: m }
-    );
+        return await safeReply(sock, jid, formatted, sendOpts);
+    }, sender);
 
     return true;
 }
 
 module.exports = {
+    OFFICIAL_META_JIDS,
     detectMetaByJid,
     buildSenderContext,
     extractMentions,
