@@ -61,7 +61,7 @@ module.exports = {
 
             const customName = pickField(data, ['custom_name', 'customName', 'name'], '');
             const targetTag = `@${target.split('@')[0]}`;
-            const displayName = customName ? `${customName} (${targetTag})` : targetTag;
+            const displayName = `@${target.split('@')[0]}`;
 
             const title = pickField(data, ['title', 'titulo', 'custom_title'], 'Sin título');
             const gameFav = pickField(data, ['game_fav', 'gameFav', 'favorite_game', 'game'], 'Sin asignar');
