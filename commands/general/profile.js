@@ -59,14 +59,13 @@ module.exports = {
                 new Set([target, ...(spouseIsJid ? [normalizedSpouse] : [])].filter(Boolean))
             );
 
-            const customName = pickField(data, ['custom_name', 'customName', 'name'], '');
-            const targetTag = `@${target.split('@')[0]}`;
             const displayName = `@${target.split('@')[0]}`;
 
             const title = pickField(data, ['title', 'titulo', 'custom_title'], 'Sin título');
             const gameFav = pickField(data, ['game_fav', 'gameFav', 'favorite_game', 'game'], 'Sin asignar');
             const musicFav = pickField(data, ['music_fav', 'musicFav', 'favorite_music', 'music'], 'Sin asignar');
             const hobby = pickField(data, ['hobby', 'pasatiempo'], 'Sin asignar');
+            const interests = pickField(data, ['interests', 'intereses', 'interest'], 'Sin asignar');
             const gender = pickField(data, ['gender', 'genero', 'genre'], 'sin asignar');
             const bio = pickField(data, ['bio', 'biografia', 'description'], 'Sin asignar');
             const birthday = pickField(data, ['birthday', 'cumple', 'cumpleanos'], '??');
@@ -91,6 +90,8 @@ module.exports = {
             🎵 Músic🤘: *${musicFav}*
             
             🎨 Pasatiempo: *${hobby}*
+
+            ✨ Intereses: *${interests}*
             
             ⏝ ⚥ género ⚥ : *${gender}*
             
