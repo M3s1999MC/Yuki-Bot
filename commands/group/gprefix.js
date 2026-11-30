@@ -1,7 +1,7 @@
 const db = require('../../database/db');
 const { getMessageSenderJid } = require('../../utils/messageSender');
 
-const PREFIX_MARKER = '__gprefixes__:';
+const DEFAULT_PREFIX = '!';
 
 function normalizeJid(jid = '') {
     return String(jid || '').split(':')[0].trim().toLowerCase();
@@ -30,24 +30,48 @@ function ensureGroupExists(groupJid) {
     });
 }
 
-function parsePrefixesFromRow(row) {
-    const raw = String(row?.primary_bot_jid || '').trim();
-    if (!raw.startsWith(PREFIX_MARKER)) {
-        return [];
-    }
-    try {
-        const parsed = JSON.parse(raw.slice(PREFIX_MARKER.length));
-        if (!Array.isArray(parsed)) return [];
-        return Array.from(
+function parsePrefixes(rawValue) {
+    if (!rawValue) return [DEFAULT_PREFIX];
+
+    if (Array.isArray(rawValue)) {
+        const clean = Array.from(
             new Set(
-                parsed
+                rawValue
                     .map((p) => String(p || '').trim())
                     .filter((p) => p.length > 0 && p.length <= 10)
             )
         );
-    } catch {
-        return [];
+        return clean.length > 0 ? clean : [DEFAULT_PREFIX];
     }
+
+    const str = String(rawValue).trim();
+    if (!str) return [DEFAULT_PREFIX];
+
+    try {
+        const parsed = JSON.parse(str);
+        if (Array.isArray(parsed)) {
+            const clean = Array.from(
+                new Set(
+                    parsed
+                        .map((p) => String(p || '').trim())
+                        .filter((p) => p.length > 0 && p.length <= 10)
+                )
+            );
+            return clean.length > 0 ? clean : [DEFAULT_PREFIX];
+        }
+    } catch {
+        // Si estaba guardado como texto plano separado por comas o espacios
+    }
+
+    const fallback = Array.from(
+        new Set(
+            str
+                .split(/[\s,]+/)
+                .map((p) => p.trim())
+                .filter((p) => p.length > 0 && p.length <= 10)
+        )
+    );
+    return fallback.length > 0 ? fallback : [DEFAULT_PREFIX];
 }
 
 async function getGroupPrefixes(groupJid) {
@@ -56,23 +80,23 @@ async function getGroupPrefixes(groupJid) {
     return await new Promise((resolve) => {
         if (typeof db.getSafeGroup === 'function') {
             return db.getSafeGroup(groupJid, (err, row) => {
-                if (err || !row) return resolve([]);
-                resolve(parsePrefixesFromRow(row));
+                if (err || !row) return resolve([DEFAULT_PREFIX]);
+                resolve(parsePrefixes(row.group_prefixes));
             });
         }
 
         db.get(
-            `SELECT primary_bot_jid FROM group_settings WHERE group_jid = ?`,
+            `SELECT group_prefixes FROM group_settings WHERE group_jid = ?`,
             [groupJid],
             (err, row) => {
-                if (err || !row) return resolve([]);
-                resolve(parsePrefixesFromRow(row));
+                if (err || !row) return resolve([DEFAULT_PREFIX]);
+                resolve(parsePrefixes(row.group_prefixes));
             }
         );
     });
 }
 
-async function saveGroupPrefixes(groupJid, prefixes = []) {
+async function saveGroupPrefixes(groupJid, prefixes = [DEFAULT_PREFIX]) {
     await ensureGroupExists(groupJid);
 
     const cleanList = Array.from(
@@ -83,23 +107,22 @@ async function saveGroupPrefixes(groupJid, prefixes = []) {
         )
     );
 
-    const encodedValue = cleanList.length > 0
-        ? `${PREFIX_MARKER}${JSON.stringify(cleanList)}`
-        : null;
+    const finalList = cleanList.length > 0 ? cleanList : [DEFAULT_PREFIX];
+    const serialized = JSON.stringify(finalList);
 
     if (typeof db.updateUser === 'function') {
         const updated = await new Promise((resolve) => {
-            db.updateUser(groupJid, { primary_bot_jid: encodedValue }, (err) => {
+            db.updateUser(groupJid, { group_prefixes: serialized }, (err) => {
                 resolve(!err);
             });
         });
-        if (updated) return cleanList;
+        if (updated) return finalList;
     }
 
     await new Promise((resolve, reject) => {
         db.run(
-            `UPDATE group_settings SET primary_bot_jid = ? WHERE group_jid = ?`,
-            [encodedValue, groupJid],
+            `UPDATE group_settings SET group_prefixes = ? WHERE group_jid = ?`,
+            [serialized, groupJid],
             (err) => {
                 if (err) reject(err);
                 else resolve();
@@ -107,7 +130,7 @@ async function saveGroupPrefixes(groupJid, prefixes = []) {
         );
     });
 
-    return cleanList;
+    return finalList;
 }
 
 async function isSenderAdmin(sock, groupJid, senderJid) {
@@ -185,9 +208,7 @@ module.exports = {
         const currentPrefixes = await getGroupPrefixes(jid);
 
         if (!argList.length && usedCmd !== 'resetgprefix') {
-            const activeText = currentPrefixes.length > 0
-                ? currentPrefixes.map((p) => `\`${p}\``).join(', ')
-                : '_Prefijos por defecto del bot_';
+            const activeText = currentPrefixes.map((p) => `\`${p}\``).join(', ');
 
             return await sendYuki(
                 [
@@ -241,13 +262,13 @@ module.exports = {
 
         try {
             if (action === 'reset') {
-                await saveGroupPrefixes(jid, []);
+                const resetList = await saveGroupPrefixes(jid, [DEFAULT_PREFIX]);
                 return await sendYuki(
                     [
                         '˚₊· 🌸 *Yuki • Prefijos del Grupo*',
                         '────────────────────',
-                        '✦ ¡Listo! Quité los prefijos personalizados de este grupo 🌸',
-                        '✧ Volvimos a usar los prefijos normales del bot ✨'
+                        '✦ ¡Listo! Restauré el prefijo del grupo a su valor base 🌸',
+                        `✧ *Prefijo activo:* ${resetList.map((p) => `\`${p}\``).join(', ')} ✨`
                     ].join('\n')
                 );
             }
@@ -276,9 +297,7 @@ module.exports = {
             }
 
             const saved = await saveGroupPrefixes(jid, nextPrefixes);
-            const formattedList = saved.length > 0
-                ? saved.map((p) => `\`${p}\``).join(', ')
-                : '_Ninguno (prefijos por defecto)_';
+            const formattedList = saved.map((p) => `\`${p}\``).join(', ');
 
             await sendYuki(
                 [
