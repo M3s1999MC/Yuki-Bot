@@ -83,9 +83,9 @@ comandos. Si te pierdes, dime y yo te ayudo,
 
 ✿ Hecha con amor por: InKra Studios
 ✿ Mi casita: Yuki
-✿ Comandos: 342
-✿ Patrocinamos con amor a: Duvalin 🌸
+✿ Comandos: 362
 ${systemPanel}
+✿ Patrocinamos con amor a: Duvalin 🌸
 
 🍡 Mi canal oficial:
 https://whatsapp.com/channel/0029Vb9AOpk9WtC12RHEEj0Y
