@@ -1,8 +1,6 @@
 const db = require('../../database/db');
 const { getMessageSenderJid } = require('../../utils/messageSender');
 
-const MAX_INTERESTS_LENGTH = 150;
-
 function normalizeJid(jid = '') {
     return String(jid || '').split(':')[0].trim().toLowerCase();
 }
@@ -66,16 +64,6 @@ module.exports = {
                     '────────────────────',
                     '✦ Cuéntame qué cosas te llaman la atención para sumarlas a tu perfil ✨',
                     '✧ *Uso:* `!intereses Voleibol, Programar, Dibujar` 💫'
-                ].join('\n')
-            );
-        }
-
-        if (texto.length > MAX_INTERESTS_LENGTH) {
-            return await sendYuki(
-                [
-                    '˚₊· 🌸 *Yuki • Intereses*',
-                    '────────────────────',
-                    `✦ ¡Se pasó un poquito! Déjalo en máximo *${MAX_INTERESTS_LENGTH}* caracteres para que se vea limpio 😅✨`
                 ].join('\n')
             );
         }
