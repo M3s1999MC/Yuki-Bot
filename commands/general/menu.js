@@ -884,7 +884,7 @@ const fullMenuText = menuHeader + menuBody;
 
         try {
             // 1. Primero enviar el video en nota circular (PTV)
-            const videoPath = path.join(process.cwd(), 'media', 'Orihime edit.mp4');
+            const videoPath = path.join(process.cwd(), 'media', 'PTV_update01.mp4');
 
             if (fs.existsSync(videoPath)) {
                 const videoBuffer = await fs.promises.readFile(videoPath);
