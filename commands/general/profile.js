@@ -21,21 +21,64 @@ function pickField(data = {}, keys = [], fallback = '') {
 
 function queryGet(sql, params = []) {
     return new Promise((resolve) => {
-        if (!db || typeof db.get !== 'function') return resolve(null);
-        db.get(sql, params, (err, row) => {
-            if (err) return resolve(null);
-            resolve(row || null);
-        });
+        try {
+            if (!db || typeof db.get !== 'function') return resolve(null);
+            db.get(sql, params, (err, row) => {
+                if (err) return resolve(null);
+                resolve(row || null);
+            });
+        } catch {
+            resolve(null);
+        }
     });
 }
 
 function queryAll(sql, params = []) {
     return new Promise((resolve) => {
-        if (!db || typeof db.all !== 'function') return resolve([]);
-        db.all(sql, params, (err, rows) => {
-            if (err || !Array.isArray(rows)) return resolve([]);
-            resolve(rows);
-        });
+        try {
+            if (!db || typeof db.all !== 'function') return resolve([]);
+            db.all(sql, params, (err, rows) => {
+                if (err || !Array.isArray(rows)) return resolve([]);
+                resolve(rows);
+            });
+        } catch {
+            resolve([]);
+        }
+    });
+}
+
+function fetchSafeUser(targetJid) {
+    return new Promise((resolve) => {
+        let settled = false;
+        const finish = (val) => {
+            if (!settled) {
+                settled = true;
+                resolve(val || null);
+            }
+        };
+
+        const timer = setTimeout(() => {
+            queryGet(`SELECT * FROM users WHERE LOWER(TRIM(jid)) = ?`, [targetJid]).then(finish);
+        }, 5000);
+
+        try {
+            if (typeof db.getSafeUser === 'function') {
+                db.getSafeUser(targetJid, (err, row) => {
+                    clearTimeout(timer);
+                    if (err || !row) {
+                        queryGet(`SELECT * FROM users WHERE LOWER(TRIM(jid)) = ?`, [targetJid]).then(finish);
+                        return;
+                    }
+                    finish(row);
+                });
+            } else {
+                clearTimeout(timer);
+                queryGet(`SELECT * FROM users WHERE LOWER(TRIM(jid)) = ?`, [targetJid]).then(finish);
+            }
+        } catch {
+            clearTimeout(timer);
+            finish(null);
+        }
     });
 }
 
@@ -51,37 +94,6 @@ async function getRankPosition(targetJid, exp) {
     return higherCount + 1;
 }
 
-async function getHaremStats(targetJid) {
-    const userIdPart = targetJid.split('@')[0];
-
-    const fromUserHarem = await queryGet(
-        `SELECT COUNT(*) AS total, COALESCE(SUM(c.price), 0) AS valor
-         FROM user_harem uh
-         LEFT JOIN characters c ON c.id = uh.character_id
-         WHERE LOWER(TRIM(uh.user_jid)) IN (?, ?)`,
-        [targetJid, userIdPart]
-    );
-
-    if (fromUserHarem && Number(fromUserHarem.total || 0) > 0) {
-        return {
-            count: Number(fromUserHarem.total || 0),
-            value: Number(fromUserHarem.valor || 0)
-        };
-    }
-
-    const fromLegacyHarem = await queryGet(
-        `SELECT COUNT(*) AS total, COALESCE(SUM(value), 0) AS valor
-         FROM harem
-         WHERE LOWER(TRIM(owner_jid)) IN (?, ?)`,
-        [targetJid, userIdPart]
-    );
-
-    return {
-        count: Number(fromLegacyHarem?.total || 0),
-        value: Number(fromLegacyHarem?.valor || 0)
-    };
-}
-
 function formatNumber(num) {
     const n = Number(num || 0);
     return Number.isFinite(n) ? n.toLocaleString('es-ES') : '0';
@@ -94,26 +106,31 @@ module.exports = {
     description: 'Muestra tu tarjeta de perfil o la de otra persona.',
 
     async execute(sock, m) {
-        const jid = m.key.remoteJid;
-        const sender = normalizeJid(getMessageSenderJid(m, sock));
+        const jid = m?.key?.remoteJid;
+        if (!jid) return;
 
-        const msg = m.message || {};
-        const ext = msg.extendedTextMessage || msg.imageMessage || msg.videoMessage || {};
-        const ctx = ext.contextInfo || msg.contextInfo || {};
+        try {
+            const sender = normalizeJid(getMessageSenderJid(m, sock));
 
-        let target =
-            ctx.mentionedJid?.[0] ||
-            ctx.participant ||
-            m.quoted?.sender ||
-            m.quoted?.participant ||
-            sender;
+            const msg = m.message || {};
+            const ext = msg.extendedTextMessage || msg.imageMessage || msg.videoMessage || {};
+            const ctx = ext.contextInfo || msg.contextInfo || {};
 
-        target = normalizeJid(target);
+            let target =
+                ctx.mentionedJid?.[0] ||
+                ctx.participant ||
+                m.quoted?.sender ||
+                m.quoted?.participant ||
+                sender;
 
-        db.getSafeUser(target, async (err, data) => {
-            if (err || !data) {
-                console.error('Error al consultar perfil:', err?.message || 'Usuario no encontrado');
-                return sock.sendMessage(jid, { text: '「✿」 No pude consultar ese perfil 🌸' }, { quoted: m });
+            target = normalizeJid(target);
+            if (!target) {
+                return await sock.sendMessage(jid, { text: '「✿」 No pude identificar el usuario 🌸' }, { quoted: m });
+            }
+
+            const data = await fetchSafeUser(target);
+            if (!data) {
+                return await sock.sendMessage(jid, { text: '「✿」 No pude consultar ese perfil 🌸' }, { quoted: m });
             }
 
             const rawSpouse = pickField(data, ['married', 'partner', 'spouse'], '');
@@ -145,7 +162,25 @@ module.exports = {
             const progressCurrent = expNum % expStep;
             const progressPercent = Math.min(100, Math.floor((progressCurrent / expStep) * 100));
             const rankPos = await getRankPosition(target, expNum);
-            const haremStats = await getHaremStats(target);
+
+            const haremCount = Math.max(
+                0,
+                Number(
+                    data?.harem_count ??
+                    data?.harem ??
+                    data?.total_harem ??
+                    0
+                )
+            );
+            const haremValue = Math.max(
+                0,
+                Number(
+                    data?.harem_value ??
+                    data?.valor_total ??
+                    data?.total_value ??
+                    0
+                )
+            );
 
             const wallet = Math.max(0, Number(data?.wallet || 0));
             const bank = Math.max(0, Number(data?.bank || 0));
@@ -156,10 +191,10 @@ module.exports = {
             const totalCommands = Math.max(
                 0,
                 Number(
-                    data?.commands_used ??
                     data?.total_commands ??
+                    data?.commands_used ??
                     data?.commands ??
-                    expNum
+                    0
                 )
             );
 
@@ -192,7 +227,7 @@ module.exports = {
                 '',
                 `⏝ ⚥ género ⚥ : *${gender}*`,
                 '',
-                `Harem: *${formatNumber(haremStats.count)}* · Valor total: *${formatNumber(haremStats.value)}*`,
+                `Harem: *${formatNumber(haremCount)}* · Valor total: *${formatNumber(haremValue)}*`,
                 '',
                 `Bolívares totales: *${formatNumber(totalBolivares)}* · Comandos totales: *${formatNumber(totalCommands)}*`,
                 '',
@@ -202,13 +237,13 @@ module.exports = {
             try {
                 const photoUrl = await sock.profilePictureUrl(target, 'image');
                 await sock.sendMessage(jid, { image: { url: photoUrl }, caption: text, mentions }, { quoted: m });
-            } catch (photoErr) {
+            } catch {
                 if (data.profile_image) {
                     try {
                         const image = await fs.promises.readFile(data.profile_image);
                         return await sock.sendMessage(jid, { image, caption: text, mentions }, { quoted: m });
-                    } catch (fileErr) {
-                        console.error('No se pudo cargar foto de perfil:', fileErr.message);
+                    } catch {
+                        // Continuar a texto plano
                     }
                 }
                 await sock.sendMessage(jid, {
@@ -216,6 +251,9 @@ module.exports = {
                     mentions
                 }, { quoted: m });
             }
-        });
+        } catch (err) {
+            console.error('❌ Error en comando profile:', err?.message || err);
+            await sock.sendMessage(jid, { text: '「✿」 Ocurrió un error al mostrar el perfil 🌸' }, { quoted: m });
+        }
     }
 };
