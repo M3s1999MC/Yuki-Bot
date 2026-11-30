@@ -94,6 +94,22 @@ async function getRankPosition(targetJid, exp) {
     return higherCount + 1;
 }
 
+async function getHaremStats(targetJid) {
+    const userIdPart = targetJid.split('@')[0];
+
+    const row = await queryGet(
+        `SELECT COUNT(*) AS total, COALESCE(SUM(value), 0) AS valor
+         FROM harem
+         WHERE LOWER(TRIM(owner_jid)) IN (?, ?)`,
+        [targetJid, userIdPart]
+    );
+
+    return {
+        count: Math.max(0, Number(row?.total || 0)),
+        value: Math.max(0, Number(row?.valor || 0))
+    };
+}
+
 function formatNumber(num) {
     const n = Number(num || 0);
     return Number.isFinite(n) ? n.toLocaleString('es-ES') : '0';
@@ -162,6 +178,7 @@ module.exports = {
             const progressCurrent = expNum % expStep;
             const progressPercent = Math.min(100, Math.floor((progressCurrent / expStep) * 100));
             const rankPos = await getRankPosition(target, expNum);
+            const haremStats = await getHaremStats(target);
 
             const wallet = Math.max(0, Number(data?.wallet || 0));
             const bank = Math.max(0, Number(data?.bank || 0));
@@ -207,6 +224,8 @@ module.exports = {
                 `✨ Intereses: *${interests}*`,
                 '',
                 `⏝ ⚥ género ⚥ : *${gender}*`,
+                '',
+                `Harem: *${formatNumber(haremStats.count)}* · Valor total: *${formatNumber(haremStats.value)}*`,
                 '',
                 `Bolívares totales: *${formatNumber(totalBolivares)}* · Comandos totales: *${formatNumber(totalCommands)}*`,
                 '',
