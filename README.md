@@ -28,9 +28,9 @@
 Bot multifunción en **Node.js** diseñado para darle vida a grupos y chats en WhatsApp con economía, minijuegos, gacha, perfil, reacciones y herramientas rápidas, cuidando un consumo ligero y estable en el servidor.
 
 ### ✨ Funciones principales
-* **Economía, minijuegos y gacha:** monedas, negocios, trabajos, duelos, misiones, colección de personajes y minijuegos para pasar el rato.
-* **Comunidad, perfil y reacciones:** perfiles personalizables, niveles, moderación de grupos y comandos de reacciones.
-* **Stickers y utilidades:** creación de stickers/clips/brat/brats video.
+- **Economía, minijuegos y gacha:** monedas, negocios, trabajos, duelos, misiones, colección de personajes y minijuegos para pasar el rato.
+- **Comunidad, perfil y reacciones:** perfiles personalizables, niveles, moderación de grupos y comandos de reacciones.
+- **Stickers y utilidades:** creación de stickers/clips/brat/brats video.
 
 ## Comandos
 
@@ -495,6 +495,24 @@ Bot multifunción en **Node.js** diseñado para darle vida a grupos y chats en W
 </details>
 
 > 💡 *¿Tienes dudas o encontraste algún fallo? Únete a la comunidad o revisa el canal oficial desde los botones de arriba.*
+
+---
+
+## 👑 Owner
+
+<div align="center">
+
+**M3s1999MC** — Creador y mantenedor de **Yuki-Bot MD** ✨
+
+<p align="center">
+  <a href="https://github.com/M3s1999MC" target="_blank">
+    <img src="https://img.shields.io/badge/GitHub-M3s1999MC-181717?style=for-the-badge&logo=github&logoColor=white" alt="GitHub Owner" />
+  </a>
+</p>
+
+</div>
+
+---
 
 🔒 Copyright y Privacidad
 Este repositorio es de código cerrado (Closed Source). Todos los derechos reservados sobre el código fuente, la estructura y los diseños de los comandos de Yuki-Bot MD. 🌸
