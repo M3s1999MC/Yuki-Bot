@@ -10,7 +10,6 @@ const db = require('./database/db');
 const gachaDatabaseReady = require('./database/gacha_db');
 const CommandHandler = require('./handlers/commandHandler');
 const { handleConversationalAI } = require('./handlers/aiChat');
-const { handleYukiChat } = require('./handlers/yukiChatHandler');
 const practiceSessions = require('./utils/practiceSessions');
 const { getMessageContent } = require('./utils/messageContent');
 const { getCanonicalMessageCountJid, getMessageSenderJid } = require('./utils/messageSender');
@@ -629,12 +628,7 @@ async function startYuki() {
             return;
         }
         if (!body.startsWith(PREFIX)) {
-            await handleYukiChat(sock, m, body, safeReply, {
-                senderJid: sender,
-                runConversationalAI: async (s, msg, enrichedText, replyFn) => {
-                    await handleConversationalAI(s, msg, enrichedText, replyFn);
-                }
-            });
+            await handleConversationalAI(sock, m, body, safeReply);
             return;
         }
         const usedPrefix = PREFIX;
