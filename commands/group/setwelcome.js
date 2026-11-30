@@ -2,8 +2,10 @@ const db = require('../../database/db');
 
 module.exports = {
     name: 'setwelcome',
+    aliases: ['setbienvenida'],
+    adminOnly: true,
     category: 'groups',
-    description: 'Edita el mensaje de bienvenida del grupo con broches ({usuario}, {grupo}, {miembros}).',
+    description: 'Edita el mensaje de bienvenida del grupo con broches ({usuario}, {fecha}, {link}, {grupo}, {miembros}, {creacion}).',
 
     async execute(sock, m, args) {
         const jid = m.key.remoteJid;
@@ -14,7 +16,7 @@ module.exports = {
         const mensaje = args.join(' ');
         if (!mensaje) {
             return await sock.sendMessage(jid, {
-                text: '(「✿」 "CONFIGURAR BIENVENIDA"🌸)\n\n⚠️ Escribe el mensaje usando broches como `{usuario}`, `{grupo}`, `{miembros}`.\n*Uso:* `!setwelcome ¡Hola {usuario} a {grupo}!`'
+                text: '(「✿」 "CONFIGURAR BIENVENIDA"🌸)\n\n⚠️ Escribe el mensaje usando broches como `{usuario}`, `{fecha}`, `{link}`, `{grupo}`, `{miembros}`, `{creacion}`.\n*Uso:* `!setwelcome ¡Hola {usuario} a {grupo}!`'
             }, { quoted: m });
         }
 

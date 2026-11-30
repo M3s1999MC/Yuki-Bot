@@ -2,8 +2,10 @@ const db = require('../../database/db');
 
 module.exports = {
     name: 'setbye',
+    aliases: ['setgoodbye', 'setdespedida'],
+    adminOnly: true,
     category: 'groups',
-    description: 'Edita el mensaje de despedida del grupo con broches ({usuario}, {grupo}, {miembros}).',
+    description: 'Edita el mensaje de despedida del grupo con broches ({usuario}, {fecha}, {grupo}, {miembros}).',
 
     async execute(sock, m, args) {
         const jid = m.key.remoteJid;
@@ -14,7 +16,7 @@ module.exports = {
         const mensaje = args.join(' ');
         if (!mensaje) {
             return await sock.sendMessage(jid, {
-                text: '(「✿」 "CONFIGURAR DESPEDIDA"🌸)\n\n⚠️ Escribe el mensaje usando broches como `{usuario}`, `{grupo}`, `{miembros}`.\n*Uso:* `!setbye ¡Adiós {usuario} de {grupo}!`'
+                text: '(「✿」 "CONFIGURAR DESPEDIDA"🌸)\n\n⚠️ Escribe el mensaje usando broches como `{usuario}`, `{fecha}`, `{grupo}`, `{miembros}`.\n*Uso:* `!setbye ¡Adiós {usuario} de {grupo}!`'
             }, { quoted: m });
         }
 

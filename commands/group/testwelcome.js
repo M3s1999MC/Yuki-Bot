@@ -1,56 +1,32 @@
 const db = require('../../database/db');
 const { getMessageSenderJid } = require('../../utils/messageSender');
+const { buildPreview } = require('../../utils/groupGreetings');
 
 module.exports = {
     name: 'testwelcome',
+    aliases: ['probarbienvenida', 'previewwelcome'],
+    adminOnly: true,
     category: 'groups',
-    description: 'Prueba el mensaje de bienvenida personalizado del grupo.',
+    description: 'Prueba la bienvenida del grupo (usa tu usuario como si fueras el nuevo miembro).',
 
-    async execute(sock, m, args) {
+    async execute(sock, m) {
         const jid = m.key.remoteJid;
         if (!jid.endsWith('@g.us')) {
             return await sock.sendMessage(jid, { text: '⚠️ Este comando solo se puede usar en grupos.' }, { quoted: m });
         }
 
-        const sender = getMessageSenderJid(m, sock);
-        const username = sender.split('@')[0];
-
-        // Obtener metadatos del grupo
-        const groupMetadata = await sock.groupMetadata(jid);
-        const groupName = groupMetadata.subject;
-        const totalMembers = groupMetadata.participants.length;
-
-        // Obtener foto de perfil
-        let ppUrl;
         try {
-            ppUrl = await sock.profilePictureUrl(sender, 'image');
-        } catch {
-            ppUrl = 'https://i.imgur.com/4M34hi2.png';
+            const content = await buildPreview({
+                kind: 'welcome',
+                sock,
+                db,
+                groupJid: jid,
+                senderJid: getMessageSenderJid(m, sock)
+            });
+            await sock.sendMessage(jid, content, { quoted: m });
+        } catch (error) {
+            console.error('❌ Error en !testwelcome:', error?.message || error);
+            await sock.sendMessage(jid, { text: '⚠️ No pude generar la vista previa de la bienvenida.' }, { quoted: m });
         }
-
-        // Consultar la configuración del grupo usando tu método nativo getSafeGroup
-        db.getSafeGroup(jid, async (err, row) => {
-            if (err || !row || !row.welcome_text) {
-                return await sock.sendMessage(jid, { 
-                    text: '⚠️ No hay ningún mensaje de bienvenida configurado. Usa `!setwelcome` primero.' 
-                }, { quoted: m });
-            }
-
-            const customMessage = row.welcome_text;
-
-            // Reemplazar los broches por los datos reales
-            const userMentionTag = `@${username}`;
-            const finalCaption = customMessage
-                .replace(/{usuario}/g, userMentionTag)
-                .replace(/{grupo}/g, groupName)
-                .replace(/{miembros}/g, totalMembers);
-
-            // Enviar imagen con el texto customizado y mención activa
-            await sock.sendMessage(jid, {
-                image: { url: ppUrl },
-                caption: finalCaption,
-                mentions: [sender]
-            }, { quoted: m });
-        });
     }
 };

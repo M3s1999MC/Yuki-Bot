@@ -14,6 +14,7 @@ const practiceSessions = require('./utils/practiceSessions');
 const { getMessageContent } = require('./utils/messageContent');
 const { trace, drop } = require('./utils/trace');
 const { getGroupPrefixes, pickUsedPrefix, isRescueCommand } = require('./utils/groupPrefixes');
+const { handleParticipantsUpdate } = require('./utils/groupGreetings');
 const { getCanonicalMessageCountJid, getMessageSenderJid } = require('./utils/messageSender');
 const { recordGroupMessages } = require('./utils/groupMessageCounter');
 const { createNeonAuthState } = require('./utils/neonAuthState');
@@ -532,34 +533,13 @@ async function startYuki() {
             process.exit(1);
         });
     });
-    sock.ev.on('group-participants.update', async (update) => {
-        if (!['add', 'remove'].includes(update.action)) return;
-        db.getSafeGroup(update.id, async (err, settings) => {
-            if (err) {
-                console.error('Error al leer la configuración de bienvenida:', err.message);
-                return;
-            }
-            const isWelcome = update.action === 'add';
-            const enabled = isWelcome ? settings.welcome_enabled : settings.goodbye_enabled;
-            if (!enabled) return;
-            for (const participant of update.participants || []) {
-                const textTemplate = isWelcome ? settings.welcome_text : settings.goodbye_text;
-                const text = (textTemplate || pick(isWelcome ? frases.bienvenida : frases.despedida))
-                    .replace(/@user/g, `@${participant.split('@')[0]}`);
-                try {
-                    if (isWelcome && settings.welcome_image) {
-                        await safeReply(sock, update.id, {
-                            image: { url: settings.welcome_image },
-                            caption: text,
-                            mentions: [participant]
-                        });
-                    } else {
-                        await safeReply(sock, update.id, { text, mentions: [participant] });
-                    }
-                } catch (sendErr) {
-                    console.error('Error al enviar mensaje de bienvenida/despedida:', sendErr);
-                }
-            }
+    sock.ev.on('group-participants.update', (update) => {
+        // handleParticipantsUpdate nunca lanza: registra cualquier fallo en consola.
+        handleParticipantsUpdate({
+            sock,
+            db,
+            update,
+            send: (jid, content) => safeReply(sock, jid, content)
         });
     });
 

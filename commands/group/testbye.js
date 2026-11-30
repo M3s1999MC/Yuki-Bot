@@ -1,51 +1,31 @@
 const db = require('../../database/db');
 const { getMessageSenderJid } = require('../../utils/messageSender');
+const { buildPreview } = require('../../utils/groupGreetings');
 
 module.exports = {
     name: 'testbye',
+    adminOnly: true,
     category: 'groups',
-    description: 'Prueba el mensaje de despedida personalizado del grupo.',
+    description: 'Prueba la despedida del grupo (usa tu usuario como si fueras quien se va).',
 
-    async execute(sock, m, args) {
+    async execute(sock, m) {
         const jid = m.key.remoteJid;
         if (!jid.endsWith('@g.us')) {
             return await sock.sendMessage(jid, { text: '⚠️ Este comando solo se puede usar en grupos.' }, { quoted: m });
         }
 
-        const sender = getMessageSenderJid(m, sock);
-        const username = sender.split('@')[0];
-
-        const groupMetadata = await sock.groupMetadata(jid);
-        const groupName = groupMetadata.subject;
-        const totalMembers = groupMetadata.participants.length;
-
-        let ppUrl;
         try {
-            ppUrl = await sock.profilePictureUrl(sender, 'image');
-        } catch {
-            ppUrl = 'https://i.imgur.com/4M34hi2.png';
+            const content = await buildPreview({
+                kind: 'goodbye',
+                sock,
+                db,
+                groupJid: jid,
+                senderJid: getMessageSenderJid(m, sock)
+            });
+            await sock.sendMessage(jid, content, { quoted: m });
+        } catch (error) {
+            console.error('❌ Error en !testbye:', error?.message || error);
+            await sock.sendMessage(jid, { text: '⚠️ No pude generar la vista previa de la despedida.' }, { quoted: m });
         }
-
-        db.getSafeGroup(jid, async (err, row) => {
-            if (err || !row || !row.goodbye_text) {
-                return await sock.sendMessage(jid, { 
-                    text: '⚠️ No hay ningún mensaje de despedida configurado. Usa `!setbye` primero.' 
-                }, { quoted: m });
-            }
-
-            const customMessage = row.goodbye_text;
-
-            const userMentionTag = `@${username}`;
-            const finalCaption = customMessage
-                .replace(/{usuario}/g, userMentionTag)
-                .replace(/{grupo}/g, groupName)
-                .replace(/{miembros}/g, totalMembers);
-
-            await sock.sendMessage(jid, {
-                image: { url: ppUrl },
-                caption: finalCaption,
-                mentions: [sender]
-            }, { quoted: m });
-        });
     }
 };
