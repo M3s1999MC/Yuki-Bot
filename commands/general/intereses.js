@@ -1,34 +1,105 @@
 const db = require('../../database/db');
 const { getMessageSenderJid } = require('../../utils/messageSender');
 
+const MAX_INTERESTS_LENGTH = 150;
+
+function normalizeJid(jid = '') {
+    return String(jid || '').split(':')[0].trim().toLowerCase();
+}
+
+function ensureUserExists(senderJid) {
+    return new Promise((resolve) => {
+        if (!senderJid || typeof db.getSafeUser !== 'function') {
+            return resolve();
+        }
+        db.getSafeUser(senderJid, () => resolve());
+    });
+}
+
+async function saveInterestsField(senderJid, interestsText) {
+    await ensureUserExists(senderJid);
+
+    if (typeof db.updateProfileField === 'function') {
+        return await db.updateProfileField(senderJid, 'interests', interestsText);
+    }
+
+    if (typeof db.updateUser === 'function') {
+        return await new Promise((resolve, reject) => {
+            db.updateUser(senderJid, { interests: interestsText }, (err) => {
+                if (err) reject(err);
+                else resolve();
+            });
+        });
+    }
+
+    return await new Promise((resolve, reject) => {
+        db.run(`UPDATE users SET interests = ? WHERE jid = ?`, [interestsText, senderJid], (err) => {
+            if (err) reject(err);
+            else resolve();
+        });
+    });
+}
+
 module.exports = {
     name: 'intereses',
-    aliases: ['gustos'],
-    category: 'general',
-    description: 'Establece una lista de gustos o intereses en tu perfil',
+    aliases: ['gustos', 'setintereses', 'setgustos'],
+    category: 'profile',
+    description: 'Establece una lista de gustos o intereses en tu perfil.',
 
     async execute(sock, m, args) {
-        const jid = m.key.remoteJid;
-        const sender = getMessageSenderJid(m, sock);
-        const texto = args.join(' ').trim();
+        const jid = m?.key?.remoteJid;
+        const sender = normalizeJid(getMessageSenderJid(m, sock));
+        const rawArgs = Array.isArray(args)
+            ? args.join(' ')
+            : String(args || '');
+        const texto = rawArgs.trim();
+
+        const sendYuki = async (text) => {
+            if (!jid) return;
+            return await sock.sendMessage(jid, { text }, { quoted: m });
+        };
 
         if (!texto) {
-            return sock.sendMessage(jid, { 
-                text: `₊˚ˑ༄ [✿] Debes especificar tus intereses.\n❀ Ejemplo: \`!intereses Anime, Voleibol, Programar\` 🥀` 
-            }, { quoted: m });
+            return await sendYuki(
+                [
+                    '˚₊· 🌸 *Yuki • Intereses*',
+                    '────────────────────',
+                    '✦ Cuéntame qué cosas te llaman la atención para sumarlas a tu perfil ✨',
+                    '✧ *Uso:* `!intereses Voleibol, Programar, Dibujar` 💫'
+                ].join('\n')
+            );
         }
 
-        db.run(`UPDATE users SET hobby = ? WHERE jid = ?`, [texto, sender], async (err) => {
-            if (err) {
-                console.error('Error al actualizar intereses:', err.message);
-                return sock.sendMessage(jid, { 
-                    text: `₊˚ˑ༄ [!] Error crítico al actualizar tus intereses en la base de datos.` 
-                }, { quoted: m });
-            }
+        if (texto.length > MAX_INTERESTS_LENGTH) {
+            return await sendYuki(
+                [
+                    '˚₊· 🌸 *Yuki • Intereses*',
+                    '────────────────────',
+                    `✦ ¡Se pasó un poquito! Déjalo en máximo *${MAX_INTERESTS_LENGTH}* caracteres para que se vea limpio 😅✨`
+                ].join('\n')
+            );
+        }
 
-            await sock.sendMessage(jid, { 
-                text: `₊˚ˑ༄ 𝖄𝖚𝖐𝖎 ꔛ ¡Intereses actualizados con éxito!\n❀ ❟ *Nuevos gustos:* _${texto}_ ✿` 
-            }, { quoted: m });
-        });
+        try {
+            await saveInterestsField(sender, texto);
+
+            await sendYuki(
+                [
+                    '˚₊· 🌸 *Yuki • Intereses*',
+                    '────────────────────',
+                    '✦ ¡Listo, ya guardé tus intereses en tu tarjeta! 🌸',
+                    `✧ *Intereses:* _${texto}_ ✨`
+                ].join('\n')
+            );
+        } catch (err) {
+            console.error('❌ Error al actualizar intereses:', err?.message || err);
+            await sendYuki(
+                [
+                    '˚₊· 🌸 *Yuki • Intereses*',
+                    '────────────────────',
+                    '✦ Ay, algo falló al guardarlo en la base de datos 😅 ya lo revisamos luego, ¿sí? 🌷'
+                ].join('\n')
+            );
+        }
     }
 };
