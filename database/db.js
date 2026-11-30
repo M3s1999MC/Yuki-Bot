@@ -5,6 +5,10 @@ const sqlite3 = require('sqlite3').verbose();
 const path = require('path');
 const fs = require('fs');
 
+function normalizeJid(jid = '') {
+    return String(jid || '').split(':')[0].trim().toLowerCase();
+}
+
 const dbDir = process.env.YUKI_DATA_DIR
     ? path.resolve(process.env.YUKI_DATA_DIR)
     : __dirname;
@@ -33,6 +37,7 @@ const userColumns = {
     married: "TEXT DEFAULT 'Nadie 💔'",
     birthday: "TEXT DEFAULT 'No registrado'",
     hobby: "TEXT DEFAULT 'Sin asignar'",
+    interests: "TEXT DEFAULT 'Sin asignar'",
     gender: "TEXT DEFAULT 'Sin asignar'",
     bio: "TEXT DEFAULT 'Sin asignar'",
     title: "TEXT DEFAULT 'Sin título'",
@@ -197,7 +202,8 @@ db.serialize(() => {
 });
 
 db.registerUser = function(jid, name = 'Usuario', callback) {
-    if (!jid) return;
+    const cleanJid = normalizeJid(jid);
+    if (!cleanJid) return;
     const displayName = typeof name === 'string' ? name.trim() : '';
     const hasDisplayName = Boolean(displayName) && displayName !== 'Usuario';
     const storedName = hasDisplayName ? displayName : 'Usuario';
@@ -208,7 +214,7 @@ db.registerUser = function(jid, name = 'Usuario', callback) {
                   OR users.name NOT GLOB '*[^0-9+ ]*' THEN excluded.name
              ELSE users.name
          END`,
-        [jid, storedName],
+        [cleanJid, storedName],
         (err) => {
             if (err) {
                 console.error('Error al registrar usuario:', err.message);
@@ -221,7 +227,8 @@ db.registerUser = function(jid, name = 'Usuario', callback) {
 };
 
 db.recordMessageActivity = function(jid, name = 'Usuario', options = {}, callback) {
-    if (!jid) return;
+    const cleanJid = normalizeJid(jid);
+    if (!cleanJid) return;
     const displayName = typeof name === 'string' ? name.trim() : '';
     const storedName = displayName && displayName !== 'Usuario' ? displayName : 'Usuario';
     const experience = options.incrementExp ? 1 : 0;
@@ -238,7 +245,7 @@ db.recordMessageActivity = function(jid, name = 'Usuario', options = {}, callbac
              level = CAST((users.exp + excluded.exp) / 500 AS INTEGER) + 1,
              afk_reason = CASE WHEN ? = 1 THEN NULL ELSE users.afk_reason END,
              afk_since = CASE WHEN ? = 1 THEN NULL ELSE users.afk_since END`,
-        [jid, storedName, experience, experience, clearAfk, clearAfk],
+        [cleanJid, storedName, experience, experience, clearAfk, clearAfk],
         callback
     );
 };
@@ -248,7 +255,8 @@ db.updateContactName = function(contact, callback) {
         .find(value => typeof value === 'string' && value.trim() && value.trim() !== 'Usuario');
     const jids = [...new Set([contact?.id, contact?.lid, contact?.phoneNumber]
         .filter(value => typeof value === 'string' && value.trim())
-        .map(value => value.includes('@') ? value : `${value}@s.whatsapp.net`))];
+        .map(value => normalizeJid(value.includes('@') ? value : `${value}@s.whatsapp.net`))
+        .filter(Boolean))];
     if (!name || jids.length === 0) {
         if (callback) callback(null);
         return;
@@ -266,7 +274,7 @@ db.updateContactName = function(contact, callback) {
         }
         const placeholders = jids.map(() => '?').join(', ');
         this.run(
-            `UPDATE users SET name = ? WHERE jid IN (${placeholders})`,
+            `UPDATE users SET name = ? WHERE LOWER(TRIM(CASE WHEN instr(jid, ':') > 0 THEN substr(jid, 1, instr(jid, ':') - 1) ELSE jid END)) IN (${placeholders})`,
             [name.trim(), ...jids],
             (err) => {
                 if (err) console.error('Error al actualizar nombre desde contactos de WhatsApp:', err.message);
@@ -288,41 +296,48 @@ db.getContactNames = function(callback) {
 };
 
 db.getSafeUser = function(jid, callback) {
-    if (!jid) {
+    const cleanJid = normalizeJid(jid);
+    if (!cleanJid) {
         callback(new Error('Se requiere un JID para consultar el usuario'));
         return;
     }
-    this.run(`INSERT OR IGNORE INTO users (jid, name) VALUES (?, ?)`, [jid, jid.split('@')[0]], (insertErr) => {
+    this.run(`INSERT OR IGNORE INTO users (jid, name) VALUES (?, ?)`, [cleanJid, cleanJid.split('@')[0]], (insertErr) => {
         if (insertErr) return callback(insertErr);
-        this.get(`SELECT * FROM users WHERE jid = ?`, [jid], callback);
+        this.get(
+            `SELECT * FROM users WHERE LOWER(TRIM(CASE WHEN instr(jid, ':') > 0 THEN substr(jid, 1, instr(jid, ':') - 1) ELSE jid END)) = ?`,
+            [cleanJid],
+            callback
+        );
     });
 };
 
 db.getSafeGroup = function(jid, callback) {
-    if (!jid) {
+    const cleanJid = normalizeJid(jid);
+    if (!cleanJid) {
         callback(new Error('Se requiere un JID para consultar el grupo'));
         return;
     }
-    this.run(`INSERT OR IGNORE INTO group_settings (group_jid) VALUES (?)`, [jid], (insertErr) => {
+    this.run(`INSERT OR IGNORE INTO group_settings (group_jid) VALUES (?)`, [cleanJid], (insertErr) => {
         if (insertErr) return callback(insertErr);
-        this.get(`SELECT * FROM group_settings WHERE group_jid = ?`, [jid], callback);
+        this.get(`SELECT * FROM group_settings WHERE group_jid = ?`, [cleanJid], callback);
     });
 };
 
 db.setGroupAiMuted = function(groupJid, muted, callback) {
-    if (!groupJid) {
+    const cleanGroupJid = normalizeJid(groupJid);
+    if (!cleanGroupJid) {
         if (typeof callback === 'function') callback(new Error('Se requiere groupJid'), false);
         return;
     }
     const value = muted ? 1 : 0;
-    this.run(`INSERT OR IGNORE INTO group_settings (group_jid) VALUES (?)`, [groupJid], (insertErr) => {
+    this.run(`INSERT OR IGNORE INTO group_settings (group_jid) VALUES (?)`, [cleanGroupJid], (insertErr) => {
         if (insertErr) {
             if (typeof callback === 'function') callback(insertErr, false);
             return;
         }
         this.run(
             `UPDATE group_settings SET ai_muted = ? WHERE group_jid = ?`,
-            [value, groupJid],
+            [value, cleanGroupJid],
             (err) => {
                 if (err) console.error('Error al actualizar ai_muted:', err.message);
                 if (typeof callback === 'function') callback(err || null, Boolean(value));
@@ -332,13 +347,14 @@ db.setGroupAiMuted = function(groupJid, muted, callback) {
 };
 
 db.isGroupAiMuted = function(groupJid, callback) {
-    if (!groupJid) {
+    const cleanGroupJid = normalizeJid(groupJid);
+    if (!cleanGroupJid) {
         if (typeof callback === 'function') callback(null, false);
         return;
     }
     this.get(
         `SELECT ai_muted FROM group_settings WHERE group_jid = ?`,
-        [groupJid],
+        [cleanGroupJid],
         (err, row) => {
             if (err) {
                 console.error('Error al consultar ai_muted:', err.message);
@@ -351,20 +367,49 @@ db.isGroupAiMuted = function(groupJid, callback) {
 };
 
 db.updateUser = function(jid, data, callback) {
-    if (!jid || !data) {
-        if (callback) callback(null);
+    const cleanJid = normalizeJid(jid);
+    if (!cleanJid || !data) {
+        if (typeof callback === 'function') callback(null);
         return;
     }
     const keys = Object.keys(data);
     if (keys.length === 0) {
-        if (callback) callback(null);
+        if (typeof callback === 'function') callback(null);
         return;
     }
     const set = keys.map(k => `${k} = ?`).join(', ');
     const values = keys.map(k => data[k]);
-    this.run(`UPDATE users SET ${set} WHERE jid = ?`, [...values, jid], (err) => {
-        if (err) console.error('Error updateUser:', err.message);
-        if (callback) callback(err);
+    this.run(
+        `UPDATE users SET ${set} WHERE LOWER(TRIM(CASE WHEN instr(jid, ':') > 0 THEN substr(jid, 1, instr(jid, ':') - 1) ELSE jid END)) = ?`,
+        [...values, cleanJid],
+        (err) => {
+            if (err) console.error('Error updateUser:', err.message);
+            if (callback) callback(err);
+        }
+    );
+};
+
+db.updateProfileField = function(jid, field, value, callback) {
+    const cleanJid = normalizeJid(jid);
+    const allowedFields = new Set([
+        'name', 'birthday', 'hobby', 'interests', 'gender', 'bio',
+        'title', 'game_fav', 'music_fav', 'married', 'profile_image'
+    ]);
+    if (!cleanJid || !allowedFields.has(field)) {
+        const err = new Error(`Campo de perfil no permitido o JID faltante: ${field}`);
+        if (typeof callback === 'function') callback(err);
+        return Promise.reject(err);
+    }
+    return new Promise((resolve, reject) => {
+        this.run(
+            `UPDATE users SET ${field} = ? WHERE LOWER(TRIM(CASE WHEN instr(jid, ':') > 0 THEN substr(jid, 1, instr(jid, ':') - 1) ELSE jid END)) = ?`,
+            [value, cleanJid],
+            (err) => {
+                if (typeof callback === 'function') callback(err || null);
+                if (err) reject(err);
+                else resolve();
+            }
+        );
     });
 };
 
