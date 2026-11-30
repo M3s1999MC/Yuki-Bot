@@ -3,54 +3,16 @@ const path = require('path');
 const db = require('../database/db');
 const { checkAdmin } = require('../utils/permissions');
 
-const DEFAULT_PREFIX = '!';
+const { trace, drop } = require('../utils/trace');
+const { DEFAULT_PREFIX, parseGroupPrefixes, getGroupPrefixes } = require('../utils/groupPrefixes');
 
 function normalizeJid(jid = '') {
     return String(jid || '').split(':')[0].trim().toLowerCase();
 }
 
-function parseGroupPrefixes(rawValue) {
-    if (!rawValue) return [DEFAULT_PREFIX];
-
-    if (Array.isArray(rawValue)) {
-        const clean = Array.from(
-            new Set(
-                rawValue
-                    .map((p) => String(p || '').trim())
-                    .filter((p) => p.length > 0 && p.length <= 10)
-            )
-        );
-        return clean.length > 0 ? clean : [DEFAULT_PREFIX];
-    }
-
-    const str = String(rawValue).trim();
-    if (!str) return [DEFAULT_PREFIX];
-
-    try {
-        const parsed = JSON.parse(str);
-        if (Array.isArray(parsed)) {
-            const clean = Array.from(
-                new Set(
-                    parsed
-                        .map((p) => String(p || '').trim())
-                        .filter((p) => p.length > 0 && p.length <= 10)
-                )
-            );
-            return clean.length > 0 ? clean : [DEFAULT_PREFIX];
-        }
-    } catch {
-        // Fallback si viene separado por comas o espacios
-    }
-
-    const fallback = Array.from(
-        new Set(
-            str
-                .split(/[\s,]+/)
-                .map((p) => p.trim())
-                .filter((p) => p.length > 0 && p.length <= 10)
-        )
-    );
-    return fallback.length > 0 ? fallback : [DEFAULT_PREFIX];
+// Compara solo la parte de usuario: "5730...:12@s.whatsapp.net" y "5730..." son el mismo bot.
+function userPart(jid = '') {
+    return normalizeJid(jid).split('@')[0];
 }
 
 function safeGetGroup(groupJid, timeoutMs = 4000) {
@@ -63,20 +25,28 @@ function safeGetGroup(groupJid, timeoutMs = 4000) {
             }
         };
 
-        const timer = setTimeout(() => done(null), timeoutMs);
+        const timer = setTimeout(() => {
+            console.warn(`⚠️ [handler] Timeout (${timeoutMs} ms) leyendo group_settings de ${groupJid}; sigo con valores por defecto (bot_active/admin_only/primary NO se validan).`);
+            done(null);
+        }, timeoutMs);
 
         try {
             if (!db || typeof db.getSafeGroup !== 'function') {
                 clearTimeout(timer);
+                console.warn('⚠️ [handler] db.getSafeGroup no existe; sigo con valores por defecto.');
                 return done(null);
             }
             db.getSafeGroup(groupJid, (err, row) => {
                 clearTimeout(timer);
-                if (err) return done(null);
+                if (err) {
+                    console.warn(`⚠️ [handler] Error leyendo group_settings de ${groupJid}: ${err.message}; sigo con valores por defecto.`);
+                    return done(null);
+                }
                 done(row || null);
             });
-        } catch {
+        } catch (error) {
             clearTimeout(timer);
+            console.warn(`⚠️ [handler] Excepción leyendo group_settings de ${groupJid}: ${error.message}; sigo con valores por defecto.`);
             done(null);
         }
     });
@@ -90,12 +60,7 @@ class CommandHandler {
     }
 
     async getGroupPrefixes(groupJid) {
-        const cleanJid = normalizeJid(groupJid);
-        if (!cleanJid || !cleanJid.endsWith('@g.us')) {
-            return [DEFAULT_PREFIX];
-        }
-        const settings = await safeGetGroup(cleanJid);
-        return parseGroupPrefixes(settings?.group_prefixes);
+        return getGroupPrefixes(db, groupJid);
     }
 
     loadCommands() {
@@ -201,15 +166,33 @@ class CommandHandler {
         const command = this.commands.get(resolvedCommandName);
 
         if (!command) {
+            drop(m, 'comando-no-registrado', { command: normalizedCmd, prefix: usedPrefix });
             return;
         }
+        trace(m, 'handler:comando-resuelto', { input: normalizedCmd, comando: resolvedCommandName, prefix: usedPrefix, chat: jid });
 
         try {
             if (jid.endsWith('@g.us')) {
                 const settings = await safeGetGroup(jid);
+                trace(m, 'handler:group_settings', settings
+                    ? {
+                        group_prefixes: settings.group_prefixes ?? null,
+                        bot_active: settings.bot_active ?? null,
+                        admin_only: settings.admin_only ?? null,
+                        primary_bot_jid: settings.primary_bot_jid ?? null
+                    }
+                    : 'null (error/timeout; ver warnings previos)');
 
                 const allowedPrefixes = parseGroupPrefixes(settings?.group_prefixes);
-                if (usedPrefix && !allowedPrefixes.includes(usedPrefix)) {
+                // gprefix siempre responde al prefijo base: evita quedar bloqueado fuera de la configuración.
+                const isPrefixRescue = resolvedCommandName === 'gprefix' && usedPrefix === DEFAULT_PREFIX;
+                if (usedPrefix && !allowedPrefixes.includes(usedPrefix) && !isPrefixRescue) {
+                    drop(m, 'prefijo-no-permitido-en-grupo', {
+                        usado: usedPrefix,
+                        permitidos: allowedPrefixes,
+                        comando: resolvedCommandName,
+                        grupo: jid
+                    });
                     return;
                 }
 
@@ -218,6 +201,7 @@ class CommandHandler {
                     : Boolean(Number(settings.bot_active));
 
                 if (!isBotActive && !['bot', 'botgc', 'onbot'].includes(resolvedCommandName)) {
+                    trace(m, 'handler:bot-en-pausa', 'respondo aviso de pausa');
                     await sock.sendMessage(
                         jid,
                         { text: '˚₊· 🌸 *Yuki*\n✦ Estoy en pausa por aquí. Un admin puede activarme con `!bot on` ✨' },
@@ -231,9 +215,15 @@ class CommandHandler {
                 if (
                     settings?.primary_bot_jid &&
                     currentBotJid &&
-                    currentBotJid !== normalizeJid(settings.primary_bot_jid) &&
+                    userPart(currentBotJid) !== userPart(settings.primary_bot_jid) &&
                     !primaryCommands.includes(resolvedCommandName)
                 ) {
+                    drop(m, 'otro-bot-es-primario', {
+                        yo: currentBotJid,
+                        primario: normalizeJid(settings.primary_bot_jid),
+                        comando: resolvedCommandName,
+                        grupo: jid
+                    });
                     return;
                 }
 
@@ -241,6 +231,7 @@ class CommandHandler {
                 if (requiresAdmin) {
                     const sender = normalizeJid(m?.key?.participant || m?.participant || jid);
                     const permissions = await checkAdmin(sock, jid, sender);
+                    trace(m, 'handler:permisos', { sender, ...permissions });
                     if (!permissions.isUserAdmin) {
                         await sock.sendMessage(
                             jid,
@@ -269,7 +260,10 @@ class CommandHandler {
                 db.incrementTotalCommands(senderJid);
             }
 
+            const startedAt = Date.now();
+            trace(m, 'handler:execute-inicio', resolvedCommandName);
             await command.execute(sock, m, args, usedPrefix || DEFAULT_PREFIX);
+            trace(m, 'handler:execute-ok', `${resolvedCommandName} en ${Date.now() - startedAt} ms`);
         } catch (error) {
             console.error(`❌ Error crítico ejecutando el comando '${resolvedCommandName}':`, error);
             await sock.sendMessage(

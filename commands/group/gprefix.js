@@ -1,5 +1,6 @@
 const db = require('../../database/db');
 const { getMessageSenderJid } = require('../../utils/messageSender');
+const { invalidateGroupPrefixes } = require('../../utils/groupPrefixes');
 
 const DEFAULT_PREFIX = '!';
 
@@ -13,7 +14,7 @@ function extractDigits(jid = '') {
     return userPart.replace(/\D/g, '');
 }
 
-function getUsedCommand(m, defaultName = 'gprefix') {
+function getUsedCommand(m, defaultName = 'gprefix', usedPrefix = '') {
     const body = String(
         m?.message?.conversation ||
         m?.message?.extendedTextMessage?.text ||
@@ -23,7 +24,12 @@ function getUsedCommand(m, defaultName = 'gprefix') {
     ).trim();
 
     const firstToken = body.split(/\s+/)[0] || '';
-    const cleaned = firstToken.replace(/^[./#!$%^&*+~-]+/, '').toLowerCase();
+    // Con prefijos personalizados (por ejemplo "?" o "¿") el regex fijo no alcanza:
+    // primero se quita el prefijo exacto con el que el handler despachó el comando.
+    const withoutPrefix = usedPrefix && firstToken.startsWith(usedPrefix)
+        ? firstToken.slice(usedPrefix.length)
+        : firstToken.replace(/^[./#!$%^&*+~-]+/, '');
+    const cleaned = withoutPrefix.toLowerCase();
     return cleaned || defaultName;
 }
 
@@ -116,15 +122,9 @@ async function saveGroupPrefixes(groupJid, prefixes = [DEFAULT_PREFIX]) {
     const finalList = cleanList.length > 0 ? cleanList : [DEFAULT_PREFIX];
     const serialized = JSON.stringify(finalList);
 
-    if (typeof db.updateUser === 'function') {
-        const updated = await new Promise((resolve) => {
-            db.updateUser(groupJid, { group_prefixes: serialized }, (err) => {
-                resolve(!err);
-            });
-        });
-        if (updated) return finalList;
-    }
-
+    // Escritura directa en group_settings. Antes se intentaba db.updateUser(), que en Neon
+    // actualiza la tabla `users` (no `group_settings`): si esa columna existiera daría éxito
+    // sin cambiar nada, y si no existe solo funcionaba por el error + fallback.
     await new Promise((resolve, reject) => {
         db.run(
             `UPDATE group_settings SET group_prefixes = ? WHERE group_jid = ?`,
@@ -136,6 +136,7 @@ async function saveGroupPrefixes(groupJid, prefixes = [DEFAULT_PREFIX]) {
         );
     });
 
+    invalidateGroupPrefixes(groupJid);
     return finalList;
 }
 
@@ -239,7 +240,7 @@ module.exports = {
     category: 'groups',
     description: 'Administra los prefijos propios del grupo (uno solo o varios).',
 
-    async execute(sock, m, args = []) {
+    async execute(sock, m, args = [], usedPrefix = '') {
         const jid = normalizeJid(m?.key?.remoteJid || m?.chat || '');
         const sender = normalizeJid(
             getMessageSenderJid(m, sock) ||
@@ -248,7 +249,7 @@ module.exports = {
             m?.participant ||
             ''
         );
-        const usedCmd = getUsedCommand(m, 'gprefix');
+        const usedCmd = getUsedCommand(m, 'gprefix', usedPrefix);
         const argList = Array.isArray(args)
             ? args.map((a) => String(a || '').trim()).filter(Boolean)
             : String(args || '').trim().split(/\s+/).filter(Boolean);

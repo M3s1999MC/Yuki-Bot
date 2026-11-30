@@ -12,6 +12,8 @@ const CommandHandler = require('./handlers/commandHandler');
 const { handleConversationalAI } = require('./handlers/aiChat');
 const practiceSessions = require('./utils/practiceSessions');
 const { getMessageContent } = require('./utils/messageContent');
+const { trace, drop } = require('./utils/trace');
+const { getGroupPrefixes, pickUsedPrefix, isRescueCommand } = require('./utils/groupPrefixes');
 const { getCanonicalMessageCountJid, getMessageSenderJid } = require('./utils/messageSender');
 const { recordGroupMessages } = require('./utils/groupMessageCounter');
 const { createNeonAuthState } = require('./utils/neonAuthState');
@@ -561,16 +563,29 @@ async function startYuki() {
         });
     });
 
-    sock.ev.on('messages.upsert', async ({ messages }) => {
-        await recordGroupMessages(db, sock, messages).catch(e => console.error('Error recordGroupMessages:', e.message));
+    sock.ev.on('messages.upsert', async ({ messages, type }) => {
         const m = messages[0];
-        if (!m.message) return;
+        trace(m, 'upsert:recibido', { type, lote: messages.length, chat: m?.key?.remoteJid, fromMe: Boolean(m?.key?.fromMe) });
+        if (messages.length > 1) {
+            console.warn(`⚠️ [upsert] Llegó un lote de ${messages.length} mensajes; solo se procesa el primero como comando (ids: ${messages.map(x => String(x?.key?.id || '').slice(-6)).join(', ')}).`);
+        }
+        const recordStartedAt = Date.now();
+        await recordGroupMessages(db, sock, messages).catch(e => console.error('Error recordGroupMessages:', e.message));
+        const recordMs = Date.now() - recordStartedAt;
+        if (recordMs > 1500) {
+            console.warn(`⚠️ [upsert] recordGroupMessages tardó ${recordMs} ms; este await bloquea el procesamiento del comando.`);
+        }
+        if (!m.message) {
+            trace(m, 'upsert:descartado', 'sin m.message (stub/protocolo/recibo)');
+            return;
+        }
         const sender = getMessageSenderJid(m, sock);
         const isMetaAI = isMetaAIMessage(m, sender);
         if (!sender) {
             console.error('❌ No se pudo identificar al remitente; se omite el mensaje para proteger las cuentas.');
             return;
         }
+        trace(m, 'upsert:remitente', sender);
 
         function buscarBoton(obj) {
             if (!obj || typeof obj !== 'object') return '';
@@ -633,7 +648,11 @@ async function startYuki() {
         if (buttonId) {
             body = buttonId;
         }
-        if (!body || typeof body !== 'string') return;
+        if (!body || typeof body !== 'string') {
+            trace(m, 'upsert:descartado', { motivo: 'sin texto extraíble', tipo: messageType });
+            return;
+        }
+        trace(m, 'upsert:texto', { tipo: messageType, body: body.slice(0, 60) });
 
         // Diagnóstico útil para confirmar el JID que WhatsApp entrega para Meta AI.
         if (isMetaAI) {
@@ -681,7 +700,16 @@ async function startYuki() {
             await safeReply(sock, m.key.remoteJid, { text: `「✿」 ${replyText}` }, { quoted: m });
             return;
         }
-        if (!body.startsWith(PREFIX)) {
+        // Prefijos válidos: en grupos son los guardados en group_settings.group_prefixes
+        // (por defecto "!"); en privados solo el prefijo global.
+        const isGroupChat = m.key.remoteJid.endsWith('@g.us');
+        const allowedPrefixes = isGroupChat ? await getGroupPrefixes(db, m.key.remoteJid) : [PREFIX];
+        const usedPrefix = pickUsedPrefix(body, allowedPrefixes)
+            || (isGroupChat && isRescueCommand(body) ? PREFIX : null);
+        trace(m, 'upsert:prefijo', { permitidos: allowedPrefixes, usado: usedPrefix });
+
+        if (!usedPrefix) {
+            trace(m, 'upsert:a-IA-conversacional', 'el texto no empieza con ningún prefijo permitido');
             // El quinto argumento comunica la identidad verificada a aiChat.js.
             // aiChat.js debe aceptar y utilizar estas opciones para garantizar prioridad real.
             await handleConversationalAI(sock, m, body, safeReply, {
@@ -690,11 +718,13 @@ async function startYuki() {
             });
             return;
         }
-        const usedPrefix = PREFIX;
         const args = body.slice(usedPrefix.length).trim().split(/ +/);
         const command = args.shift().toLowerCase();
 
-        if (!m.key.fromMe && onCooldown(sender)) return;
+        if (!m.key.fromMe && onCooldown(sender)) {
+            drop(m, 'cooldown-por-usuario', { comando: command, sender });
+            return;
+        }
 
         console.log(`📥 [Comando recibido]: ${command} de @${sender.split('@')[0]}`);
         try {
