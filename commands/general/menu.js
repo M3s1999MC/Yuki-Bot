@@ -63,7 +63,7 @@ module.exports = {
     name: 'yukimenu',
     aliases: ['yukihelp', 'yukiayuda', 'yukicommands'],
     category: 'general',
-    description: 'Muestra el menú principal con imagen y luego envía la nota de video PTV.',
+    description: 'Envía primero la nota de video PTV y luego muestra el menú principal con imagen.',
 
     async execute(sock, m, args) {
     if (m.isProcessed) return;
@@ -883,7 +883,20 @@ https://whatsapp.com/channel/0029Vb92LdaCnA7rdqUbdw38`;
 const fullMenuText = menuHeader + menuBody;
 
         try {
-            // 1. Enviar el menú con imagen (Asegúrate de tener la imagen en media/menu.jpg o cámbiale el nombre)
+            // 1. Primero enviar el video en nota circular (PTV)
+            const videoPath = path.join(process.cwd(), 'media', 'Orihime edit.mp4');
+
+            if (fs.existsSync(videoPath)) {
+                const videoBuffer = await fs.promises.readFile(videoPath);
+                await sock.sendMessage(jid, {
+                    video: videoBuffer,
+                    ptv: true
+                }, { quoted: m });
+            } else {
+                console.warn('⚠️ No se encontró el archivo media/Orihime edit.mp4 para el PTV');
+            }
+
+            // 2. Después enviar el menú con imagen (Asegúrate de tener la imagen en media/menu.jpg o cámbiale el nombre)
             const imagePath = path.join(process.cwd(), 'media', 'banner.png'); // Cambia por tu imagen del menú
 
             if (fs.existsSync(imagePath)) {
@@ -896,19 +909,6 @@ const fullMenuText = menuHeader + menuBody;
             } else {
                 // Si no hay imagen, manda solo el texto de respaldo
                 await sock.sendMessage(jid, { text: fullMenuText }, { quoted: m });
-            }
-
-            // 2. Inmediatamente después, enviar el video en nota circular (PTV)
-            const videoPath = path.join(process.cwd(), 'media', 'Orihime edit.mp4');
-
-            if (fs.existsSync(videoPath)) {
-                const videoBuffer = await fs.promises.readFile(videoPath);
-                await sock.sendMessage(jid, {
-                    video: videoBuffer,
-                    ptv: true
-                });
-            } else {
-                console.warn('⚠️ No se encontró el archivo media/Orihime edit.mp4 para el PTV');
             }
 
         } catch (error) {
