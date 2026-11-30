@@ -5,8 +5,11 @@ const botSentMessageIds = new Set();
 const reactedMessageIds = new Set();
 const usedStickerKeys = new Set();
 const mutedChats = new Set();
-const COOLDOWN_MS = 7500;
-const RECENT_MESSAGES_LIMIT = 25;
+const groupContextCache = new Map();
+
+const COOLDOWN_MS = 10000;
+const RECENT_MESSAGES_LIMIT = 30;
+const GROUP_CACHE_TTL_MS = 5 * 60 * 1000;
 
 let cachedModel = null;
 let cachedModelExpiresAt = 0;
@@ -14,6 +17,11 @@ const failedModels = new Set();
 
 // JID o número de "ella" (ej: '573001234567@s.whatsapp.net' o '123456789@lid')
 const HER_JID = (process.env.HER_JID || '').trim();
+
+const OFFICIAL_META_JIDS = new Set([
+    '13135550002@s.whatsapp.net',
+    '0@s.whatsapp.net'
+]);
 
 const STICKER_PACK_URLS = [
     'https://www.sigstick.com/pack/4mXpH4vfNxi5xg7G27tF-orihime',
@@ -52,10 +60,14 @@ Personalidad y utilidad:
 - Eres amable, empática, dulce y de buen corazón, pero hablas de forma natural y espontánea, como una amiga más en el chat.
 - Tienes un lado imaginativo, soñador y algo despistado: de repente sueltas ideas raras o pensamientos que se van un poquito por las ramas, pero entiendes bien el contexto y nunca andas obsesionada con la comida ni haciendo chistes de hambre.
 - No tienes sentimientos románticos por nadie ni buscas relaciones de pareja, noviazgo o matrimonio con nadie; nunca digas "amor" ni trates con coqueteo, y rechaza cualquier propuesta romántica o de pareja con amabilidad, dulzura y ocurrencia al estilo Orihime.
-- Puedes usar menciones (@usuario) de forma natural cuando te dirijas a alguien o respondas en el chat, sin abusar.
-- También eres resolutiva y útil cuando te piden ayuda o un resumen del chat: organizas bien lo que pasó en la conversación de forma clara y directa, sin inventar cosas que no se dijeron.
-- Cuando alguien está triste, estresado o tiene un problema, bajas el juego, escuchas con cariño y das apoyo real con buena vibra.
+- Cuando alguien tiene una duda o pregunta clara en el chat, ayudas con claridad y naturalidad usando el contexto de los mensajes anteriores, sin inventar cosas que no se dijeron.
 - Si el chat está en broma, memes o charla casual, sigues el ritmo con chispa y naturalidad.
+- Cuando alguien está triste, estresado o tiene un problema, bajas el juego, escuchas con cariño y das apoyo real con buena vibra.
+- Si te piden un resumen del chat, organizas bien lo que pasó de forma clara y directa en 3 a 5 líneas o viñetas cortas.
+
+Menciones reales:
+- Cuando quieras mencionar a una persona, usa siempre @ seguido de su número de usuario (ejemplo: @573001234567), nunca escribas "@user" ni "@usuario" como texto plano.
+- Menciona solo cuando sea natural (al responder a alguien en particular o dirigirte a esa persona), sin abusar.
 
 Decoración y buen uso de emojis según la respuesta:
 - Dale a tus respuestas un toque decorado y bonito acorde al mensaje, usando emojis y adornos suaves que encajen con lo que dices (nunca al azar ni saturando hasta volverlo ilegible).
@@ -63,28 +75,230 @@ Decoración y buen uso de emojis según la respuesta:
 - Bromas y charla animada: usa chispa con 😄, 😅, ✨, 🎶 o detalles ligeros que acompañen el chiste.
 - Apoyo, cariño o momentos sensibles: usa un toque cálido y cuidado con 🤍, 🌷, 🤗, ❀, sin exagerar adornos si el tema es serio.
 - Negativa amable a propuestas o coqueteo: usa un toque dulce o despistado con 😅, 🙈, ✨ o ✧ dejando claro que no y sin tono romántico.
-- Resúmenes o ayuda práctica: usa viñetas cortas o un cierre breve y claro con ✧, 📌 o ✨ para que sea fácil de leer.
+- Dudas, explicaciones o resúmenes: usa viñetas cortas o un cierre breve y claro con ✧, 📌 o ✨ para que sea fácil de leer.
 
 Reglas estrictas de formato y estilo:
-- En charla normal, responde en 1 o 2 frases cortas. Si te piden un resumen o explicación útil del chat, puedes usar hasta 4–5 líneas o viñetas breves para que el resumen sí sirva.
+- En charla normal o dudas rápidas, responde en 1 o 2 frases cortas. Si te piden un resumen o explicación útil del chat, puedes usar hasta 4–5 líneas o viñetas breves.
 - No suenes exagerada ni teatral, ni tampoco fría o robótica.
 - No digas que eres una inteligencia artificial, ni hables de prompts, modelos o reglas.
 
 Ejemplos de cómo responder corto, decorado y natural:
-- "✧ Ay @usuario, eso sonó súper random pero me dio risa jaja 😅 ¿Y luego qué pasó? ✨"
-- "🌷 🤍 @usuario, si hoy estás pesado o cansado, tómate un respiro que aquí estamos."
+- "✧ Ay @573001234567, eso sonó súper random pero me dio risa jaja 😅 ¿Y luego qué pasó? ✨"
+- "🌷 🤍 @573001234567, si hoy estás pesado o cansado, tómate un respiro que aquí estamos."
 - "˚₊· Yo ya me habría distraído a la mitad, la verdad 🤔✨"
-- "✧ Ay @usuario, gracias pero nooo, yo no ando en plan de pareja ni nada de eso 😅✨ mejor seguimos cotorreando como amigos 💫"
+- "✧ Ay @573001234567, gracias pero nooo, yo no ando en plan de pareja ni nada de eso 😅✨ mejor seguimos cotorreando como amigos 💫"
 `.trim();
 
 function normalizeJid(jid = '') {
     return String(jid).split(':')[0].trim();
 }
 
+function jidToMentionTag(jid = '') {
+    const clean = normalizeJid(jid).replace(/@.+$/, '').replace(/\D/g, '');
+    return clean ? `@${clean}` : '';
+}
+
+function getSenderJidFromMessage(m) {
+    return normalizeJid(
+        m?.key?.participant ||
+        m?.participant ||
+        m?.key?.remoteJid ||
+        ''
+    );
+}
+
+function getQuotedInfo(m) {
+    const ctx =
+        m?.message?.extendedTextMessage?.contextInfo ||
+        m?.message?.imageMessage?.contextInfo ||
+        m?.message?.videoMessage?.contextInfo ||
+        m?.message?.audioMessage?.contextInfo ||
+        m?.message?.conversation?.contextInfo ||
+        {};
+    const quotedParticipant = normalizeJid(ctx.participant || '');
+    const quotedText = String(
+        ctx.quotedMessage?.conversation ||
+        ctx.quotedMessage?.extendedTextMessage?.text ||
+        ctx.quotedMessage?.imageMessage?.caption ||
+        ctx.quotedMessage?.videoMessage?.caption ||
+        ''
+    ).trim();
+    const quotedStanzaId = ctx.stanzaId || '';
+    return { quotedParticipant, quotedText, quotedStanzaId };
+}
+
+function isLikelyBotMessage(m, senderJid, sock) {
+    if (!m) return false;
+    if (m.key?.fromMe) return true;
+
+    const botSelfJid = normalizeJid(sock?.user?.id || '');
+    const botSelfLid = normalizeJid(sock?.user?.lid || '');
+    const cleanSender = normalizeJid(senderJid);
+
+    if (cleanSender && (cleanSender === botSelfJid || cleanSender === botSelfLid)) {
+        return true;
+    }
+
+    const msgId = String(m.key?.id || '');
+    if (/^(BAE5|3EB0|F0E|A5)/i.test(msgId)) {
+        return true;
+    }
+
+    const name = String(m.pushName || '').toLowerCase();
+    if (/\b(bot|assistant|ai\s*bot|sistema)\b/i.test(name) && !/^meta\s*ai$/i.test(name)) {
+        return true;
+    }
+
+    return false;
+}
+
+function classifySender(m, sock, explicitSender = '') {
+    const rawJid = normalizeJid(
+        explicitSender ||
+        getSenderJidFromMessage(m)
+    );
+    const lowerJid = rawJid.toLowerCase();
+    const tag = jidToMentionTag(rawJid) || '@usuario';
+    const pushName = String(m?.pushName || '').trim();
+
+    const isRealMetaAI =
+        OFFICIAL_META_JIDS.has(lowerJid) ||
+        lowerJid.startsWith('13135550002@') ||
+        lowerJid.startsWith('13135550002:');
+
+    const isImpersonatingMeta = !isRealMetaAI && /^meta\s*ai$/i.test(pushName);
+    const isBot = !isRealMetaAI && isLikelyBotMessage(m, rawJid, sock);
+
+    let role = 'usuario_real';
+    if (isRealMetaAI) role = 'meta_ai_oficial';
+    else if (isBot) role = 'bot';
+
+    return {
+        jid: rawJid,
+        tag,
+        displayName: pushName || rawJid.split('@')[0] || 'Usuario',
+        role,
+        isRealMetaAI,
+        isImpersonatingMeta,
+        isBot,
+        isRealUser: role === 'usuario_real'
+    };
+}
+
+async function getEnvironmentSnapshot(sock, chatId, senderInfo) {
+    const id = normalizeJid(chatId);
+    const isGroup = id.endsWith('@g.us');
+    const botJid = normalizeJid(sock?.user?.id || '');
+    const botTag = jidToMentionTag(botJid) || 'Yuki';
+    const muted = isChatMuted(id);
+
+    let groupInfo = null;
+    if (isGroup && typeof sock?.groupMetadata === 'function') {
+        const cached = groupContextCache.get(id);
+        if (cached && Date.now() - cached.at < GROUP_CACHE_TTL_MS) {
+            groupInfo = cached.data;
+        } else {
+            try {
+                const meta = await sock.groupMetadata(id);
+                const participants = Array.isArray(meta?.participants) ? meta.participants : [];
+                const senderEntry = participants.find(p =>
+                    [p.id, p.jid, p.lid, p.phoneNumber]
+                        .map(x => normalizeJid(x || ''))
+                        .includes(senderInfo.jid)
+                );
+                groupInfo = {
+                    subject: meta?.subject || 'Grupo de WhatsApp',
+                    size: participants.length,
+                    isSenderAdmin: Boolean(senderEntry?.admin)
+                };
+                groupContextCache.set(id, { at: Date.now(), data: groupInfo });
+            } catch {
+                groupInfo = null;
+            }
+        }
+    }
+
+    return {
+        chatId: id,
+        chatType: isGroup ? 'grupo' : 'privado',
+        botTag,
+        prefix: '!',
+        muted,
+        groupInfo
+    };
+}
+
+function buildFullEnvironmentPrompt(env, senderInfo, quotedInfo, transcript) {
+    const lines = [
+        '[ENTORNO Y PARTICIPANTES]',
+        `- Tipo de chat: ${env.chatType}${env.groupInfo ? ` ("${env.groupInfo.subject}", ${env.groupInfo.size} miembros)` : ''}.`,
+        `- Tu identidad: Yuki (${env.botTag}), prefijo de comandos "${env.prefix}", estado silencio IA: ${env.muted ? 'activado' : 'desactivado'}.`,
+        `- Quien escribe ahora: ${senderInfo.displayName} (${senderInfo.tag || 'sin número'}) | Clasificación: ${senderInfo.role}.`,
+        senderInfo.isRealMetaAI
+            ? '- Nota de identidad: Es el Meta AI oficial por JID.'
+            : senderInfo.isImpersonatingMeta
+                ? '- Nota de identidad: Tiene el nombre "Meta AI" pero su JID es de usuario normal (no es el Meta AI oficial).'
+                : senderInfo.isBot
+                    ? '- Nota de identidad: Es un bot o cuenta automatizada.'
+                    : `- Nota de identidad: Es un usuario humano${env.groupInfo?.isSenderAdmin ? ' (admin del grupo)' : ''}.`
+    ];
+
+    if (quotedInfo?.quotedText) {
+        const qTag = jidToMentionTag(quotedInfo.quotedParticipant);
+        lines.push(`- Mensaje citado de ${qTag || 'alguien'}: "${quotedInfo.quotedText}".`);
+    }
+
+    if (transcript) {
+        lines.push(`- Historial reciente del chat:\n${transcript}`);
+    }
+
+    return lines.join('\n');
+}
+
+function resolveRealMentions(text, senderJid, chatId, m) {
+    const senderTag = jidToMentionTag(senderJid);
+    let output = String(text || '');
+
+    if (senderTag) {
+        output = output.replace(/@(?:user|usuario)\b/gi, senderTag);
+    }
+
+    const recent = recentChatMessages.get(normalizeJid(chatId)) || [];
+    for (const item of recent) {
+        if (item.sender && item.jid && item.sender.length >= 2) {
+            const escaped = item.sender.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const tag = jidToMentionTag(item.jid);
+            if (tag) {
+                output = output.replace(new RegExp(`@${escaped}\\b`, 'gi'), tag);
+            }
+        }
+    }
+
+    const mentions = new Set();
+
+    for (const match of output.matchAll(/@(\d{5,20})/g)) {
+        mentions.add(`${match[1]}@s.whatsapp.net`);
+    }
+
+    const incomingMentions = m?.message?.extendedTextMessage?.contextInfo?.mentionedJid || [];
+    for (const jid of incomingMentions) {
+        const clean = normalizeJid(jid);
+        const tag = jidToMentionTag(clean);
+        if (clean && tag && output.includes(tag)) {
+            mentions.add(clean);
+        }
+    }
+
+    return {
+        text: output.trim(),
+        mentions: Array.from(mentions)
+    };
+}
+
 function isFromHer(m) {
     if (!HER_JID) return false;
     const target = normalizeJid(HER_JID);
-    const sender = normalizeJid(m.key?.participant || m.key?.remoteJid || '');
+    const sender = getSenderJidFromMessage(m);
     const remote = normalizeJid(m.key?.remoteJid || '');
     return sender === target || remote === target;
 }
@@ -129,8 +343,6 @@ function isChatMuted(chatId) {
     return mutedChats.has(normalizeJid(chatId));
 }
 
-// Guarda el estado en BD y avisa UNA sola vez por callback(ok). La memoria se actualiza siempre primero,
-// así que la IA se calla/reactiva al instante aunque la BD tarde o falle.
 function persistAiMuted(id, muted, callback) {
     let finished = false;
     const done = (ok) => {
@@ -192,25 +404,55 @@ function mentionsYukiOrOrihime(text = '') {
     return /\b(yuki|yuky|orihime)\b/i.test(String(text || ''));
 }
 
+function isReplyingToBot(m) {
+    const { quotedStanzaId } = getQuotedInfo(m);
+    return Boolean(quotedStanzaId && botSentMessageIds.has(quotedStanzaId));
+}
+
 function isSummaryRequest(text = '') {
     return /\b(resumen|resume|resumir|qu[eé] (pas[oó]|dijeron|hablaron)|de qu[eé] hablaron|ponme al d[ií]a)\b/i.test(String(text || ''));
 }
 
-function recordChatMessage(chatId, m, text) {
+function isGenuineQuestionOrDoubt(text = '') {
+    const clean = String(text || '').trim();
+    if (clean.length < 6) return false;
+
+    if (/^(jaja+|jeje+|xd+|hola|buenas|ok|vale|si|sí|no|qué\??|que\??|cómo\??|como\??)$/i.test(clean)) {
+        return false;
+    }
+
+    const hasQuestionMark = /[¿?]/.test(clean);
+    const hasDoubtPattern = /\b(c[oó]mo (se|puedo|hago|funciona|arregla|instala|configura)|por qu[eé]|para qu[eé]|cu[aá]ndo|d[oó]nde|cu[aá]l|qu[eé] significa|qu[eé] es|alguien sabe|tengo duda|no entiendo|me ayudan|ayuda con|error al|no me da|porfa)\b/i.test(clean);
+
+    return hasQuestionMark || hasDoubtPattern;
+}
+
+function shouldRespondWithoutName(m, text) {
+    if (isReplyingToBot(m)) return true;
+    if (isSummaryRequest(text)) return true;
+    return isGenuineQuestionOrDoubt(text);
+}
+
+function recordChatMessage(chatId, m, text, senderInfo = null) {
     const id = normalizeJid(chatId);
     const clean = String(text || '').trim();
     if (!id || !clean) return;
 
+    const jid = normalizeJid(senderInfo?.jid || getSenderJidFromMessage(m));
     const senderName = (
+        senderInfo?.displayName ||
         m?.pushName ||
-        normalizeJid(m?.key?.participant || m?.key?.remoteJid || '').split('@')[0] ||
+        jid.split('@')[0] ||
         'Alguien'
     ).trim();
 
     const list = recentChatMessages.get(id) || [];
     list.push({
+        id: m?.key?.id || '',
+        jid,
+        role: senderInfo?.role || 'usuario_real',
         sender: senderName,
-        text: clean.slice(0, 240),
+        text: clean.slice(0, 260),
         at: Date.now()
     });
     if (list.length > RECENT_MESSAGES_LIMIT) {
@@ -223,11 +465,69 @@ function buildRecentTranscript(chatId) {
     const id = normalizeJid(chatId);
     const list = recentChatMessages.get(id) || [];
     if (!list.length) return '';
-    return list.slice(-18).map(item => `- ${item.sender}: ${item.text}`).join('\n');
+    return list.slice(-20).map(item => {
+        const tag = jidToMentionTag(item.jid);
+        const roleTag = item.role === 'meta_ai_oficial' ? ' [Meta AI oficial]' : item.role === 'bot' ? ' [Bot]' : '';
+        return `- ${item.sender}${tag ? ` (${tag})` : ''}${roleTag}: ${item.text}`;
+    }).join('\n');
+}
+
+async function transcribeAudioIfPossible(sock, m) {
+    const audioMsg = m?.message?.audioMessage;
+    if (!audioMsg || !process.env.GEMINI_API_KEY) return '';
+
+    try {
+        const { downloadMediaMessage } = await import('@whiskeysockets/baileys');
+        const buffer = await downloadMediaMessage(
+            m,
+            'buffer',
+            {},
+            {
+                logger: { info() {}, warn() {}, error() {}, debug() {}, trace() {}, child() { return this; } },
+                reuploadRequest: sock.updateMediaMessage
+            }
+        );
+        if (!buffer || !buffer.length) return '';
+
+        const apiKey = process.env.GEMINI_API_KEY;
+        const model = await resolveGeminiModel(apiKey);
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+        const mimeType = audioMsg.mimetype || 'audio/ogg';
+
+        const res = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                contents: [
+                    {
+                        role: 'user',
+                        parts: [
+                            { text: 'Transcribe fielmente este audio en español. Devuelve solo la transcripción exacta, sin comentarios extra.' },
+                            {
+                                inlineData: {
+                                    mimeType,
+                                    data: Buffer.from(buffer).toString('base64')
+                                }
+                            }
+                        ]
+                    }
+                ]
+            })
+        });
+
+        if (!res.ok) return '';
+        const data = await res.json();
+        return (data?.candidates?.[0]?.content?.parts || [])
+            .map(p => p.text || '')
+            .join('')
+            .trim();
+    } catch {
+        return '';
+    }
 }
 
 function isProposalOrDatingRequest(text = '') {
-    return /\b(c[aá]sate conmigo|quieres casarte|te casas conmigo|matrimonio|boda|s[eé] mi (novia|pareja|amor)|quieres ser mi (novia|pareja)|andamos|hacemos pareja)\b/i.test(text);
+    return /\b(c[aá]sate conmigo|quieres casarte|te casas conmigo|matrimonio|boda|s[eé] mi (novia|pareja|amor)|quieres ser mi (novia|pareja)|andamos|hacemos pareja|te quiero como novia|me gustas)\b/i.test(text);
 }
 
 function trackBotSentMessage(msgKey) {
@@ -386,7 +686,7 @@ async function resolveGeminiModel(apiKey) {
     return chosen;
 }
 
-async function askGeminiFlash(contents, maxOutputTokens = 135) {
+async function askGeminiFlash(contents, maxOutputTokens = 165) {
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) return '';
 
@@ -426,32 +726,48 @@ async function askGeminiFlash(contents, maxOutputTokens = 135) {
     return parts.map(p => p.text || '').join('').trim();
 }
 
-async function handleConversationalAI(sock, m, body, safeReply) {
-    if (!process.env.GEMINI_API_KEY || !body || typeof body !== 'string') return false;
+async function handleConversationalAI(sock, m, body, safeReply, explicitSender = '') {
+    if (!process.env.GEMINI_API_KEY) return false;
 
     const chatId = m?.key?.remoteJid;
     if (!chatId) return false;
 
-    const trimmed = body.trim();
-    if (!trimmed) return false;
-
-    // Ignora los mensajes de ella
     if (isFromHer(m)) return false;
 
-    // Evita que Yuki se conteste a sí misma sus propios mensajes enviados
     if (m.key?.fromMe && m.key?.id && botSentMessageIds.has(m.key.id)) {
         return false;
     }
 
-    // Guarda siempre los mensajes recientes del chat para resúmenes útiles
-    recordChatMessage(chatId, m, trimmed);
+    const senderInfo = classifySender(m, sock, explicitSender);
+    let effectiveText = typeof body === 'string' ? body.trim() : '';
+
+    if (m?.message?.audioMessage) {
+        const heardText = await transcribeAudioIfPossible(sock, m);
+        if (heardText) {
+            effectiveText = effectiveText
+                ? `${effectiveText} [Audio escuchado: "${heardText}"]`
+                : `[Audio escuchado: "${heardText}"]`;
+        }
+    }
+
+    if (!effectiveText) return false;
+
+    // Guarda siempre en memoria reciente antes de decidir si responde o no
+    recordChatMessage(chatId, m, effectiveText, senderInfo);
 
     if (isChatMuted(chatId)) {
         return false;
     }
 
-    // Solo responde cuando mencionan a Yuki / Yuky / Orihime para evitar spam
-    if (!mentionsYukiOrOrihime(trimmed)) {
+    const directlyCalled = mentionsYukiOrOrihime(effectiveText);
+
+    // Evita bucles con otros bots a menos que la llamen expresamente
+    if (senderInfo.isBot && !directlyCalled) {
+        return false;
+    }
+
+    const shouldAutoHelp = shouldRespondWithoutName(m, effectiveText);
+    if (!directlyCalled && !shouldAutoHelp) {
         return false;
     }
 
@@ -463,40 +779,50 @@ async function handleConversationalAI(sock, m, body, safeReply) {
     try {
         await setTypingState(sock, chatId, true);
 
-        const isProposal = isProposalOrDatingRequest(trimmed);
-        const wantsSummary = isSummaryRequest(trimmed);
-        const transcript = wantsSummary ? buildRecentTranscript(chatId) : '';
+        const isProposal = isProposalOrDatingRequest(effectiveText);
+        const wantsSummary = isSummaryRequest(effectiveText);
+        const transcript = buildRecentTranscript(chatId);
+        const quotedInfo = getQuotedInfo(m);
+        const env = await getEnvironmentSnapshot(sock, chatId, senderInfo);
+        const envPrompt = buildFullEnvironmentPrompt(env, senderInfo, quotedInfo, transcript);
 
-        let extraHint = '';
+        let situationNote = '';
         if (isProposal) {
-            extraHint = '\n[Nota de situación: te están pidiendo matrimonio o ser pareja; responde SIEMPRE que no, con dulzura y ocurrencia al estilo Orihime, en 1 o 2 frases cortas.]';
+            situationNote = '\n[Situación: te están proponiendo pareja o algo romántico; responde SIEMPRE que no, con amabilidad y ocurrencia al estilo Orihime, sin romance ni "amor", en 1 o 2 frases cortas.]';
         } else if (wantsSummary && transcript) {
-            extraHint = `\n[Nota de situación: te pidieron resumir lo que pasó en el chat. Haz un resumen útil y claro de los puntos principales en 3 a 5 líneas o viñetas cortas con tu toque amable, sin inventar nada:\n${transcript}\n]`;
-        } else if (wantsSummary) {
-            extraHint = '\n[Nota de situación: te pidieron resumir el chat, pero aún no hay suficientes mensajes recientes guardados; avisa con amabilidad y chispa que aún no viste mucho movimiento.]';
+            situationNote = '\n[Situación: te pidieron resumir el chat. Resume lo que pasó en 3 a 5 líneas o viñetas cortas, claro y sin inventar nada.]';
+        } else if (!directlyCalled && shouldAutoHelp) {
+            situationNote = '\n[Situación: no dijeron tu nombre, pero hay una duda o pregunta en el chat; responde de forma útil, amable y breve usando el contexto, sin sonar invasiva ni hacer spam.]';
         }
 
         const history = chatHistory.get(chatId) || [];
         const contents = [
             ...history,
-            { role: 'user', parts: [{ text: `${trimmed}${extraHint}` }] }
+            { role: 'user', parts: [{ text: `${effectiveText}\n\n${envPrompt}${situationNote}` }] }
         ];
 
-        const reply = await askGeminiFlash(contents, wantsSummary ? 240 : 135);
+        const reply = await askGeminiFlash(contents, wantsSummary ? 240 : 165);
         if (!reply) return false;
+
+        const prepared = resolveRealMentions(reply, senderInfo.jid, chatId, m);
+        if (!prepared.text) return false;
 
         lastReplyAt.set(chatId, Date.now());
         const updated = [
             ...history,
-            { role: 'user', parts: [{ text: trimmed }] },
-            { role: 'model', parts: [{ text: reply }] }
-        ].slice(-8);
+            { role: 'user', parts: [{ text: effectiveText }] },
+            { role: 'model', parts: [{ text: prepared.text }] }
+        ].slice(-10);
         chatHistory.set(chatId, updated);
 
-        const sentMsg = await safeReply(sock, chatId, { text: reply }, { quoted: m });
+        const payload = prepared.mentions.length
+            ? { text: prepared.text, mentions: prepared.mentions }
+            : { text: prepared.text };
+
+        const sentMsg = await safeReply(sock, chatId, payload, { quoted: m });
         trackBotSentMessage(sentMsg?.key);
 
-        await sendSigstickContextSticker(sock, chatId, sentMsg, reply, isProposal);
+        await sendSigstickContextSticker(sock, chatId, sentMsg, prepared.text, isProposal);
         return true;
     } catch (err) {
         console.error('Error en handleConversationalAI:', err.message || err);
