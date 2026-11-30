@@ -9,17 +9,20 @@ module.exports = {
     description: 'Establecer tu juego favorito en el perfil.',
 
     async execute(message, args) {
-        const game = args.join(' ').trim();
+        const rawArgs = Array.isArray(args)
+            ? args.join(' ')
+            : String(args || '');
+        const game = rawArgs.trim();
 
         if (!game) {
             return await message.reply(
-                '₊˚ˑ༄ [✿] Debes escribir el nombre de tu juego favorito.\n❀ Uso: `!setgame <nombre>` 🥀'
+                '˚₊· 🌸 *Yuki • Juego Favorito*\n────────────────────\n✦ Dime qué juego te gusta para apuntarlo en tu perfil ✨\n✧ *Uso:* `!setgame <nombre del juego>` 🎮'
             );
         }
 
         if (game.length > MAX_GAME_LENGTH) {
             return await message.reply(
-                `₊˚ˑ༄ [!] El nombre del juego no puede superar los ${MAX_GAME_LENGTH} caracteres.`
+                `˚₊· 🌸 *Yuki • Juego Favorito*\n────────────────────\n✦ ¡Uf, qué nombre tan largo! Déjalo en máximo *${MAX_GAME_LENGTH}* caracteres para que quepa bien 😅✨`
             );
         }
 
@@ -27,12 +30,12 @@ module.exports = {
             await updateProfileField(message.author.id, 'favorite_game', game);
 
             await message.reply(
-                `₊˚ˑ༄ 𝖄𝖚𝖐𝖎 ꔛ ¡Juego favorito actualizado con éxito!\n❀ ❟ *Nuevo juego:* _${game}_ 🎮`
+                `˚₊· 🌸 *Yuki • Juego Favorito*\n────────────────────\n✦ ¡Listo, ya lo anoté en tu tarjeta! 💫\n✧ *Juego:* _${game}_ 🎮`
             );
         } catch (err) {
             console.error('❌ Error al actualizar juego favorito:', err);
             await message.reply(
-                '₊˚ˑ༄ [!] Error crítico al guardar tu juego favorito en la base de datos.'
+                '˚₊· 🌸 *Yuki • Juego Favorito*\n────────────────────\n✦ Ay, algo falló al guardarlo en la base de datos 😅 ya lo revisamos, ¿sí? 🌷'
             );
         }
     }
