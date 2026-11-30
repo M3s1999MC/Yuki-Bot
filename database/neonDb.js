@@ -20,6 +20,9 @@ const schema = [
         hobby TEXT DEFAULT 'Sin asignar',
         gender TEXT DEFAULT 'Sin asignar',
         bio TEXT DEFAULT 'Sin asignar',
+        title TEXT DEFAULT 'Sin título',
+        game_fav TEXT DEFAULT 'Sin asignar',
+        music_fav TEXT DEFAULT 'Sin asignar',
         main_waifu TEXT,
         claim_message TEXT,
         afk_reason TEXT,
@@ -151,6 +154,9 @@ function createNeonDatabase(pool) {
         await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS balance INTEGER DEFAULT 0`);
         await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS hobby TEXT DEFAULT 'Sin asignar'`);
         await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS bio TEXT DEFAULT 'Sin asignar'`);
+        await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS title TEXT DEFAULT 'Sin título'`);
+        await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS game_fav TEXT DEFAULT 'Sin asignar'`);
+        await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS music_fav TEXT DEFAULT 'Sin asignar'`);
         await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS lastdaily BIGINT DEFAULT 0`);
         await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS lastweekly BIGINT DEFAULT 0`);
         await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS lastmonthly BIGINT DEFAULT 0`);
@@ -471,7 +477,6 @@ if (process.env.DATABASE_URL) db.isGroupAiMuted = function(groupJid, callback) {
     return this;
 };
 
-// === ESTO ES LO NUEVO, LO QUE TE FALTABA PARA QUE GUARDARA EN RENDER ===
 if (process.env.DATABASE_URL) db.updateUser = function(jid, data, callback) {
     if (!jid || !data) {
         if (typeof callback === 'function') callback(null);
@@ -486,6 +491,25 @@ if (process.env.DATABASE_URL) db.updateUser = function(jid, data, callback) {
     const values = keys.map(k => data[k]);
     this.run(`UPDATE users SET ${set} WHERE jid = ?`, [...values, jid], callback);
     return this;
+};
+
+if (process.env.DATABASE_URL) db.updateProfileField = function(jid, field, value, callback) {
+    const allowedFields = new Set([
+        'name', 'birthday', 'hobby', 'gender', 'bio',
+        'title', 'game_fav', 'music_fav', 'married', 'profile_image'
+    ]);
+    if (!jid || !allowedFields.has(field)) {
+        const err = new Error(`Campo de perfil no permitido o JID faltante: ${field}`);
+        if (typeof callback === 'function') callback(err);
+        return Promise.reject(err);
+    }
+    return new Promise((resolve, reject) => {
+        this.run(`UPDATE users SET ${field} = ? WHERE jid = ?`, [value, jid], (err) => {
+            if (typeof callback === 'function') callback(err || null);
+            if (err) reject(err);
+            else resolve();
+        });
+    });
 };
 
 db.createNeonDatabase = createNeonDatabase;
