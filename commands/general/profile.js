@@ -2,6 +2,23 @@ const db = require('../../database/db');
 const { getMessageSenderJid } = require('../../utils/messageSender');
 const fs = require('fs');
 
+function normalizeJid(jid = '') {
+    return String(jid || '').split(':')[0].trim().toLowerCase();
+}
+
+function pickField(data = {}, keys = [], fallback = '') {
+    for (const key of keys) {
+        const val = data[key];
+        if (typeof val === 'string' && val.trim() !== '') {
+            return val.trim();
+        }
+        if (val !== undefined && val !== null && String(val).trim() !== '') {
+            return String(val).trim();
+        }
+    }
+    return fallback;
+}
+
 module.exports = {
     name: 'profile',
     aliases: ['perfil'],
@@ -10,53 +27,74 @@ module.exports = {
 
     async execute(sock, m) {
         const jid = m.key.remoteJid;
-        const sender = getMessageSenderJid(m, sock);
+        const sender = normalizeJid(getMessageSenderJid(m, sock));
 
         const msg = m.message || {};
         const ext = msg.extendedTextMessage || msg.imageMessage || msg.videoMessage || {};
         const ctx = ext.contextInfo || msg.contextInfo || {};
 
-        let target = ctx.mentionedJid?.[0];
-        if (!target && ctx.participant) target = ctx.participant;
-        if (!target && m.quoted?.sender) target = m.quoted.sender;
-        if (!target && m.quoted?.participant) target = m.quoted.participant;
-        if (!target) target = sender;
+        let target =
+            ctx.mentionedJid?.[0] ||
+            ctx.participant ||
+            m.quoted?.sender ||
+            m.quoted?.participant ||
+            sender;
 
-        target = target.trim();
+        target = normalizeJid(target);
 
         db.getSafeUser(target, async (err, data) => {
-            if (err) {
-                console.error('Error al consultar perfil:', err.message);
+            if (err || !data) {
+                console.error('Error al consultar perfil:', err?.message || 'Usuario no encontrado');
                 return sock.sendMessage(jid, { text: '「✿」 No pude consultar ese perfil 🌸' }, { quoted: m });
             }
 
-            const spouseIsJid = /^.+@(?:s\.whatsapp\.net|lid)$/.test(data.married || '');
-            const spouse = spouseIsJid ? `@${data.married.split('@')[0]}` : (data.married || 'Nadie 💔');
-            const mentions = [target, ...(spouseIsJid ? [data.married] : [])];
-            const displayName = data.custom_name ? `${data.custom_name} (@${target.split('@')[0]})` : `@${target.split('@')[0]}`;
+            const rawSpouse = pickField(data, ['married', 'partner', 'spouse'], '');
+            const normalizedSpouse = normalizeJid(rawSpouse);
+            const spouseIsJid = /^.+@(?:s\.whatsapp\.net|lid)$/.test(normalizedSpouse);
+            const spouse = spouseIsJid
+                ? `@${normalizedSpouse.split('@')[0]}`
+                : (rawSpouse || 'Nadie 💔');
+
+            const mentions = Array.from(
+                new Set([target, ...(spouseIsJid ? [normalizedSpouse] : [])].filter(Boolean))
+            );
+
+            const customName = pickField(data, ['custom_name', 'customName', 'name'], '');
+            const targetTag = `@${target.split('@')[0]}`;
+            const displayName = customName ? `${customName} (${targetTag})` : targetTag;
+
+            const title = pickField(data, ['title', 'titulo', 'custom_title'], 'Sin título');
+            const gameFav = pickField(data, ['game_fav', 'gameFav', 'favorite_game', 'game'], 'Sin asignar');
+            const musicFav = pickField(data, ['music_fav', 'musicFav', 'favorite_music', 'music'], 'Sin asignar');
+            const hobby = pickField(data, ['hobby', 'pasatiempo'], 'Sin asignar');
+            const gender = pickField(data, ['gender', 'genero', 'genre'], 'sin asignar');
+            const bio = pickField(data, ['bio', 'biografia', 'description'], 'Sin asignar');
+            const birthday = pickField(data, ['birthday', 'cumple', 'cumpleanos'], '??');
+            const level = pickField(data, ['level', 'lvl'], '?');
+            const exp = pickField(data, ['exp', 'xp'], '0');
 
             const text = `⋆ . . ︵ ⌢ 
             「✿」 Perfil de:
             ∘ 𓆩 💎 ${displayName} ¿
             ˚ ⋆*
             
-            ⭐ Nivel: *${data.level || '?'}* · ✨ EXP: *${data.exp || 0}*
+            ⭐ Nivel: *${level}* · ✨ EXP: *${exp}*
 
-            ❀ Título: *${data.title || 'Sin título'}*
+            ❀ Título: *${title}*
             
             casado💍 ︶: *${spouse}*
             
-            🎂 Birthday : *${data.birthday || '??'}*
+            🎂 Birthday : *${birthday}*
             
-            ︶⏝ Game fav.🎮 ︶: *${data.game_fav || 'Sin asignar'}*
+            ︶⏝ Game fav.🎮 ︶: *${gameFav}*
             
-            🎵 Músic🤘: *${data.music_fav || 'Sin asignar'}*
+            🎵 Músic🤘: *${musicFav}*
             
-            🎨 Pasatiempo: *${data.hobby || 'Sin asignar'}*
+            🎨 Pasatiempo: *${hobby}*
             
-            ⏝ ⚥ género ⚥ : *${data.gender || 'sin asignar'}*
+            ⏝ ⚥ género ⚥ : *${gender}*
             
-            ♡ Biografía「✿: _${data.bio || 'Sin asignar'}_`;
+            ♡ Biografía「✿: _${bio}_`;
 
             try {
                 const photoUrl = await sock.profilePictureUrl(target, 'image');
@@ -70,9 +108,9 @@ module.exports = {
                         console.error('No se pudo cargar foto de perfil:', fileErr.message);
                     }
                 }
-                await sock.sendMessage(jid, { 
-                    text: `「✿」 No pude obtener la foto de perfil de WhatsApp; te muestro los datos en texto 🌸\n\n${text}`, 
-                    mentions 
+                await sock.sendMessage(jid, {
+                    text: `「✿」 No pude obtener la foto de perfil de WhatsApp; te muestro los datos en texto 🌸\n\n${text}`,
+                    mentions
                 }, { quoted: m });
             }
         });
