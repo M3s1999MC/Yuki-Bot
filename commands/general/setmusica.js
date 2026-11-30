@@ -3,6 +3,10 @@ const { getMessageSenderJid } = require('../../utils/messageSender');
 
 const MAX_MUSIC_LENGTH = 100;
 
+function normalizeJid(jid = '') {
+    return String(jid || '').split(':')[0].trim().toLowerCase();
+}
+
 module.exports = {
     name: 'setmusic',
     aliases: ['setmusica', 'setcancion', 'musica', 'cancion', 'music'],
@@ -11,18 +15,30 @@ module.exports = {
 
     async execute(sock, m, args) {
         const jid = m.key.remoteJid;
-        const sender = getMessageSenderJid(m, sock);
-        const musicName = args.join(' ').trim();
+        const sender = normalizeJid(getMessageSenderJid(m, sock));
+        const rawArgs = Array.isArray(args)
+            ? args.join(' ')
+            : String(args || '');
+        const musicName = rawArgs.trim();
 
         if (!musicName) {
             return await sock.sendMessage(jid, {
-                text: `₊˚ˑ༄ [✿] Escribe tu canción, banda o género musical favorito.\n❀ Uso: \`!setmusic El Cuarteto de Nos\` o \`!setmusic Creep\` 🥀`
+                text: [
+                    '˚₊· 🌸 *Yuki • Música Favorita*',
+                    '────────────────────',
+                    '✦ Cuéntame qué canción, banda o ritmo te gusta para ponerlo en tu perfil ✨',
+                    '✧ *Uso:* `!setmusic El Cuarteto de Nos` o `!setmusic Creep` 🎵'
+                ].join('\n')
             }, { quoted: m });
         }
 
         if (musicName.length > MAX_MUSIC_LENGTH) {
             return await sock.sendMessage(jid, {
-                text: `₊˚ˑ༄ [!] El texto de música favorita no puede superar los ${MAX_MUSIC_LENGTH} caracteres.`
+                text: [
+                    '˚₊· 🌸 *Yuki • Música Favorita*',
+                    '────────────────────',
+                    `✦ ¡Se pasó de largo! Déjalo en máximo *${MAX_MUSIC_LENGTH}* caracteres para que quepa bonito 😅✨`
+                ].join('\n')
             }, { quoted: m });
         }
 
@@ -30,12 +46,21 @@ module.exports = {
             if (err) {
                 console.error('❌ Error al guardar música favorita:', err.message);
                 return await sock.sendMessage(jid, {
-                    text: `₊˚ˑ༄ [!] Error crítico al guardar tu música favorita en la base de datos.`
+                    text: [
+                        '˚₊· 🌸 *Yuki • Música Favorita*',
+                        '────────────────────',
+                        '✦ Ay, algo falló al guardarlo en la base de datos 😅 ya lo checamos luego, ¿sí? 🌷'
+                    ].join('\n')
                 }, { quoted: m });
             }
 
             await sock.sendMessage(jid, {
-                text: `₊˚ˑ༄ 𝖄𝖚𝖐𝖎 ꔛ ¡Música favorita actualizada con éxito!\n❀ ❟ *Nueva música:* _${musicName}_ 🎵`
+                text: [
+                    '˚₊· 🌸 *Yuki • Música Favorita*',
+                    '────────────────────',
+                    '✦ ¡Anotado en tu perfil! Qué buena vibra 💫',
+                    `✧ *Música:* _${musicName}_ 🎵`
+                ].join('\n')
             }, { quoted: m });
         });
     }
