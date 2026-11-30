@@ -98,6 +98,7 @@ db.serialize(() => {
         married TEXT DEFAULT 'Nadie 💔',
         birthday TEXT DEFAULT 'No registrado',
         hobby TEXT DEFAULT 'Sin asignar',
+        interests TEXT DEFAULT 'Sin asignar',
         gender TEXT DEFAULT 'Sin asignar',
         bio TEXT DEFAULT 'Sin asignar',
         title TEXT DEFAULT 'Sin título',
