@@ -1,137 +1,168 @@
 const db = require('../../database/db');
-const { getMessageSenderJid } = require('../../utils/messageSender');
+const fs = require('fs');
 
 function normalizeJid(jid = '') {
     return String(jid || '').split(':')[0].trim().toLowerCase();
 }
 
-function ensureGroupExists(groupJid) {
+function getGroupJid(m) {
+    const raw = m?.chat || m?.key?.remoteJid || '';
+    const clean = normalizeJid(raw);
+    return clean.endsWith('@g.us') ? clean : '';
+}
+
+function getSocket(context = {}, m = {}) {
+    return context.sock || context.conn || m?.sock || m?.conn || null;
+}
+
+function isParticipantLeave(m) {
+    const stub = m?.messageStubType;
+    return (
+        stub === 28 ||
+        stub === 32 ||
+        stub === 'GROUP_PARTICIPANT_REMOVE' ||
+        stub === 'GROUP_PARTICIPANT_LEAVE'
+    );
+}
+
+function getStoredUserImage(userJid) {
     return new Promise((resolve) => {
-        if (!groupJid || typeof db.getSafeGroup !== 'function') {
-            return resolve();
+        if (!userJid || typeof db.getSafeUser !== 'function') {
+            return resolve('');
         }
-        db.getSafeGroup(groupJid, () => resolve());
+        db.getSafeUser(userJid, (err, row) => {
+            if (err || !row?.profile_image) return resolve('');
+            resolve(String(row.profile_image).trim());
+        });
     });
 }
 
-async function setGoodbyeEnabled(groupJid, enabled) {
-    await ensureGroupExists(groupJid);
-    const value = enabled ? 1 : 0;
-
-    if (typeof db.updateUser === 'function') {
-        const updated = await new Promise((resolve) => {
-            db.updateUser(groupJid, { goodbye_enabled: value }, (err) => {
-                resolve(!err);
-            });
-        });
-        if (updated) return;
+function formatGoodbyeText(template, { userTag, groupName, totalMembers }) {
+    const base = String(template || '').trim();
+    if (!base) {
+        return [
+            '˚₊· 🌸 *Yuki • Despedida*',
+            '────────────────────',
+            `✦ ${userTag} ha salido de *${groupName}* 👋`,
+            `✧ Ahora somos *${totalMembers}* miembros en el grupo 🌸`
+        ].join('\n');
     }
 
-    await new Promise((resolve, reject) => {
-        db.run(
-            `UPDATE group_settings SET goodbye_enabled = ? WHERE group_jid = ?`,
-            [value, groupJid],
-            (err) => {
-                if (err) reject(err);
-                else resolve();
+    return base
+        .replace(/\{usuario\}/gi, userTag)
+        .replace(/\{grupo\}/gi, groupName)
+        .replace(/\{miembros\}/gi, String(totalMembers));
+}
+
+async function resolveUserAvatar(sock, targetUser) {
+    if (typeof sock?.profilePictureUrl === 'function') {
+        try {
+            const url = await sock.profilePictureUrl(targetUser, 'image');
+            if (url) {
+                return { image: { url } };
+            }
+        } catch {
+            // Sin foto pública o restringida en WhatsApp
+        }
+    }
+
+    const storedImage = await getStoredUserImage(targetUser);
+    if (storedImage) {
+        if (/^https?:\/\//i.test(storedImage)) {
+            return { image: { url: storedImage } };
+        }
+        try {
+            const buffer = await fs.promises.readFile(storedImage);
+            return { image: buffer };
+        } catch {
+            // Archivo local no disponible
+        }
+    }
+
+    return null;
+}
+
+async function before(m, context = {}) {
+    const sock = getSocket(context, m);
+    if (!sock || typeof sock.sendMessage !== 'function') return false;
+
+    const jid = getGroupJid(m);
+    if (!jid) return false;
+
+    if (!isParticipantLeave(m)) return false;
+
+    const participants = Array.isArray(m?.messageStubParameters)
+        ? m.messageStubParameters.map(normalizeJid).filter(Boolean)
+        : [];
+    if (participants.length === 0) return false;
+
+    const settings = await new Promise((resolve) => {
+        if (typeof db.getSafeGroup === 'function') {
+            return db.getSafeGroup(jid, (err, row) => {
+                if (err) return resolve(null);
+                resolve(row || null);
+            });
+        }
+        db.get(
+            `SELECT goodbye_enabled, goodbye_text FROM group_settings WHERE group_jid = ?`,
+            [jid],
+            (err, row) => {
+                if (err) return resolve(null);
+                resolve(row || null);
             }
         );
     });
-}
 
-async function isSenderAdmin(sock, groupJid, senderJid) {
-    if (!sock || typeof sock.groupMetadata !== 'function' || !senderJid) {
-        return true;
+    if (!settings || Number(settings.goodbye_enabled) !== 1) {
+        return false;
     }
-    try {
-        const metadata = await sock.groupMetadata(groupJid);
-        const participants = Array.isArray(metadata?.participants) ? metadata.participants : [];
-        const match = participants.find((p) => {
-            const pId = normalizeJid(p?.id || '');
-            const pLid = normalizeJid(p?.lid || p?.jid || '');
-            return pId === senderJid || pLid === senderJid;
-        });
-        if (!match) return false;
-        return match.admin === 'admin' || match.admin === 'superadmin';
-    } catch {
-        return true;
-    }
-}
 
-module.exports = {
-    name: 'goodbye',
-    aliases: ['despedida'],
-    category: 'groups',
-    description: 'Activa o desactiva la despedida del grupo.',
+    let groupName = 'este grupo';
+    let totalMembers = 0;
 
-    async execute(sock, m, args = []) {
-        const jid = normalizeJid(m?.key?.remoteJid || m?.chat || '');
-        const sender = normalizeJid(getMessageSenderJid(m, sock));
-        const estado = Array.isArray(args)
-            ? String(args[0] || '').trim().toLowerCase()
-            : String(args || '').trim().split(/\s+/)[0]?.toLowerCase();
-
-        const sendYuki = async (text) => {
-            if (!jid) return;
-            return await sock.sendMessage(jid, { text }, { quoted: m });
-        };
-
-        if (!jid.endsWith('@g.us')) {
-            return await sendYuki(
-                [
-                    '˚₊· 🌸 *Yuki • Despedida*',
-                    '────────────────────',
-                    '✦ Este comando solo funciona dentro de grupos ✨'
-                ].join('\n')
-            );
-        }
-
-        if (!['on', 'off'].includes(estado)) {
-            return await sendYuki(
-                [
-                    '˚₊· 🌸 *Yuki • Despedida*',
-                    '────────────────────',
-                    '✦ Elige si quieres encender o apagar los mensajes de despedida 🌸',
-                    '✧ *Uso:* `!goodbye on` o `!goodbye off` ✨'
-                ].join('\n')
-            );
-        }
-
-        const allowed = await isSenderAdmin(sock, jid, sender);
-        if (!allowed) {
-            return await sendYuki(
-                [
-                    '˚₊· 🌸 *Yuki • Despedida*',
-                    '────────────────────',
-                    '✦ Solo los administradores del grupo pueden cambiar este ajuste 🌸'
-                ].join('\n')
-            );
-        }
-
-        const enabled = estado === 'on';
-
+    if (typeof sock.groupMetadata === 'function') {
         try {
-            await setGoodbyeEnabled(jid, enabled);
-
-            await sendYuki(
-                [
-                    '˚₊· 🌸 *Yuki • Despedida*',
-                    '────────────────────',
-                    enabled
-                        ? '✦ ¡Listo, activé los mensajes de despedida en el grupo! 👋✨'
-                        : '✦ ¡Listo, desactivé los mensajes de despedida en el grupo! 🌸',
-                    `✧ *Estado:* *${enabled ? 'ON' : 'OFF'}*`
-                ].join('\n')
-            );
+            const metadata = await sock.groupMetadata(jid);
+            if (metadata?.subject) groupName = metadata.subject;
+            if (Array.isArray(metadata?.participants)) {
+                totalMembers = metadata.participants.length;
+            }
         } catch (err) {
-            console.error('❌ Error al actualizar despedida:', err?.message || err);
-            await sendYuki(
-                [
-                    '˚₊· 🌸 *Yuki • Despedida*',
-                    '────────────────────',
-                    '✦ Ay, algo falló al guardar el ajuste en la base de datos 😅 ya lo revisamos luego, ¿sí? 🌷'
-                ].join('\n')
-            );
+            console.error('❌ Error al obtener metadata del grupo para despedida:', err?.message || err);
         }
     }
-};
+
+    for (const leftUser of participants) {
+        const username = leftUser.split('@')[0];
+        const userMentionTag = `@${username}`;
+        const finalCaption = formatGoodbyeText(settings.goodbye_text, {
+            userTag: userMentionTag,
+            groupName,
+            totalMembers
+        });
+
+        const avatarPayload = await resolveUserAvatar(sock, leftUser);
+
+        if (avatarPayload) {
+            try {
+                await sock.sendMessage(jid, {
+                    ...avatarPayload,
+                    caption: finalCaption,
+                    mentions: [leftUser]
+                });
+                continue;
+            } catch (sendErr) {
+                console.error('❌ Error al enviar foto de perfil en despedida, enviando texto:', sendErr?.message || sendErr);
+            }
+        }
+
+        await sock.sendMessage(jid, {
+            text: finalCaption,
+            mentions: [leftUser]
+        });
+    }
+
+    return true;
+}
+
+module.exports = { before };
