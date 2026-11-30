@@ -502,13 +502,17 @@ Bot multifunción en **Node.js** diseñado para darle vida a grupos y chats en W
 
 <div align="center">
 
-**M3s1999MC** — Creador y mantenedor de **Yuki-Bot MD** ✨
+<img src="https://github.com/M3s1999MC.png" alt="Foto de perfil de @M3s1999MC" width="120" style="border-radius: 50%;" />
 
-<p align="center">
-  <a href="https://github.com/M3s1999MC" target="_blank">
-    <img src="https://img.shields.io/badge/GitHub-M3s1999MC-181717?style=for-the-badge&logo=github&logoColor=white" alt="GitHub Owner" />
-  </a>
-</p>
+<br />
+
+**@M3s1999MC** — Creador y mantenedor de **Yuki-Bot MD** ✨
+
+<br />
+
+<a href="https://github.com/M3s1999MC" target="_blank">
+  <img src="https://img.shields.io/badge/Owner-@M3s1999MC-181717?style=for-the-badge&logo=github&logoColor=white" alt="@M3s1999MC" />
+</a>
 
 </div>
 
