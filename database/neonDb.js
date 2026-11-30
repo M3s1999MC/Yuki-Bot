@@ -4,6 +4,10 @@ const { Pool, types } = require('pg');
 types.setTypeParser(20, value => Number(value));
 types.setTypeParser(1700, value => Number(value));
 
+function normalizeJid(jid = '') {
+    return String(jid || '').split(':')[0].trim().toLowerCase();
+}
+
 const schema = [
     `CREATE TABLE IF NOT EXISTS users (
         id SERIAL PRIMARY KEY,
@@ -18,6 +22,7 @@ const schema = [
         married TEXT DEFAULT 'Nadie 💔',
         birthday TEXT DEFAULT 'No registrado',
         hobby TEXT DEFAULT 'Sin asignar',
+        interests TEXT DEFAULT 'Sin asignar',
         gender TEXT DEFAULT 'Sin asignar',
         bio TEXT DEFAULT 'Sin asignar',
         title TEXT DEFAULT 'Sin título',
@@ -153,6 +158,7 @@ function createNeonDatabase(pool) {
     ).then(async () => {
         await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS balance INTEGER DEFAULT 0`);
         await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS hobby TEXT DEFAULT 'Sin asignar'`);
+        await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS interests TEXT DEFAULT 'Sin asignar'`);
         await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS bio TEXT DEFAULT 'Sin asignar'`);
         await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS title TEXT DEFAULT 'Sin título'`);
         await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS game_fav TEXT DEFAULT 'Sin asignar'`);
@@ -293,7 +299,8 @@ function createNeonDatabase(pool) {
             return this;
         },
         recordMessageActivity(jid, name = 'Usuario', options = {}, callback) {
-            if (!jid) return;
+            const cleanJid = normalizeJid(jid);
+            if (!cleanJid) return;
             const displayName = typeof name === 'string' ? name.trim() : '';
             const storedName = displayName && displayName !== 'Usuario' ? displayName : 'Usuario';
             const experience = options.incrementExp ? 1 : 0;
@@ -311,7 +318,7 @@ function createNeonDatabase(pool) {
                      level = CAST((users.exp + excluded.exp) / 500 AS INTEGER) + 1,
                      afk_reason = CASE WHEN ? = 1 THEN NULL ELSE users.afk_reason END,
                      afk_since = CASE WHEN ? = 1 THEN NULL ELSE users.afk_since END`,
-                [jid, storedName, experience, experience, clearAfk, clearAfk],
+                [cleanJid, storedName, experience, experience, clearAfk, clearAfk],
                 callback
             );
         },
@@ -363,7 +370,8 @@ if (process.env.DATABASE_URL) {
 }
 
 if (process.env.DATABASE_URL) db.registerUser = function(jid, name = 'Usuario', callback) {
-    if (!jid) return;
+    const cleanJid = normalizeJid(jid);
+    if (!cleanJid) return;
     const displayName = typeof name === 'string' ? name.trim() : '';
     const storedName = displayName && displayName !== 'Usuario' ? displayName : 'Usuario';
     this.run(
@@ -373,7 +381,7 @@ if (process.env.DATABASE_URL) db.registerUser = function(jid, name = 'Usuario', 
                   OR users.name !~ '[^0-9+ ]' THEN excluded.name
              ELSE users.name
          END`,
-        [jid, storedName],
+        [cleanJid, storedName],
         callback
     );
 };
@@ -383,7 +391,8 @@ if (process.env.DATABASE_URL) db.updateContactName = function(contact, callback)
         .find(value => typeof value === 'string' && value.trim() && value.trim() !== 'Usuario');
     const jids = [...new Set([contact?.id, contact?.lid, contact?.phoneNumber]
         .filter(value => typeof value === 'string' && value.trim())
-        .map(value => value.includes('@') ? value : `${value}@s.whatsapp.net`))];
+        .map(value => normalizeJid(value.includes('@') ? value : `${value}@s.whatsapp.net`))
+        .filter(Boolean))];
     if (!name || jids.length === 0) {
         callback?.(null);
         return;
@@ -405,7 +414,7 @@ if (process.env.DATABASE_URL) db.updateContactName = function(contact, callback)
         );
     }
     this.run(
-        `UPDATE users SET name = ? WHERE jid IN (${jids.map(() => '?').join(', ')})`,
+        `UPDATE users SET name = ? WHERE LOWER(TRIM(split_part(jid, ':', 1))) IN (${jids.map(() => '?').join(', ')})`,
         [name.trim(), ...jids],
         done
     );
@@ -419,35 +428,42 @@ if (process.env.DATABASE_URL) db.getContactNames = function(callback) {
 };
 
 if (process.env.DATABASE_URL) db.getSafeUser = function(jid, callback) {
-    if (!jid) return callback(new Error('Se requiere un JID para consultar el usuario'));
-    this.run(`INSERT INTO users (jid, name) VALUES (?, ?) ON CONFLICT DO NOTHING`, [jid, jid.split('@')[0]], error => {
-        if (error) return callback(error);
-        this.get('SELECT * FROM users WHERE jid = ?', [jid], callback);
-    });
+    const cleanJid = normalizeJid(jid);
+    if (!cleanJid) return callback(new Error('Se requiere un JID para consultar el usuario'));
+    this.run(
+        `INSERT INTO users (jid, name) VALUES (?, ?) ON CONFLICT DO NOTHING`,
+        [cleanJid, cleanJid.split('@')[0]],
+        error => {
+            if (error) return callback(error);
+            this.get('SELECT * FROM users WHERE LOWER(TRIM(split_part(jid, \':\', 1))) = ?', [cleanJid], callback);
+        }
+    );
 };
 
 if (process.env.DATABASE_URL) db.getSafeGroup = function(jid, callback) {
-    if (!jid) return callback(new Error('Se requiere un JID para consultar el grupo'));
-    this.run('INSERT INTO group_settings (group_jid) VALUES (?) ON CONFLICT DO NOTHING', [jid], error => {
+    const cleanJid = normalizeJid(jid);
+    if (!cleanJid) return callback(new Error('Se requiere un JID para consultar el grupo'));
+    this.run('INSERT INTO group_settings (group_jid) VALUES (?) ON CONFLICT DO NOTHING', [cleanJid], error => {
         if (error) return callback(error);
-        this.get('SELECT * FROM group_settings WHERE group_jid = ?', [jid], callback);
+        this.get('SELECT * FROM group_settings WHERE group_jid = ?', [cleanJid], callback);
     });
 };
 
 if (process.env.DATABASE_URL) db.setGroupAiMuted = function(groupJid, muted, callback) {
-    if (!groupJid) {
+    const cleanGroupJid = normalizeJid(groupJid);
+    if (!cleanGroupJid) {
         if (typeof callback === 'function') callback(new Error('Se requiere groupJid'), false);
         return this;
     }
     const value = muted ? 1 : 0;
-    this.run('INSERT INTO group_settings (group_jid) VALUES (?) ON CONFLICT DO NOTHING', [groupJid], insertErr => {
+    this.run('INSERT INTO group_settings (group_jid) VALUES (?) ON CONFLICT DO NOTHING', [cleanGroupJid], insertErr => {
         if (insertErr) {
             if (typeof callback === 'function') callback(insertErr, false);
             return;
         }
         this.run(
             'UPDATE group_settings SET ai_muted = ? WHERE group_jid = ?',
-            [value, groupJid],
+            [value, cleanGroupJid],
             err => {
                 if (err) console.error('Error al actualizar ai_muted en Neon:', err.message);
                 if (typeof callback === 'function') callback(err || null, Boolean(value));
@@ -458,13 +474,14 @@ if (process.env.DATABASE_URL) db.setGroupAiMuted = function(groupJid, muted, cal
 };
 
 if (process.env.DATABASE_URL) db.isGroupAiMuted = function(groupJid, callback) {
-    if (!groupJid) {
+    const cleanGroupJid = normalizeJid(groupJid);
+    if (!cleanGroupJid) {
         if (typeof callback === 'function') callback(null, false);
         return this;
     }
     this.get(
         'SELECT ai_muted FROM group_settings WHERE group_jid = ?',
-        [groupJid],
+        [cleanGroupJid],
         (err, row) => {
             if (err) {
                 console.error('Error al consultar ai_muted en Neon:', err.message);
@@ -478,7 +495,8 @@ if (process.env.DATABASE_URL) db.isGroupAiMuted = function(groupJid, callback) {
 };
 
 if (process.env.DATABASE_URL) db.updateUser = function(jid, data, callback) {
-    if (!jid || !data) {
+    const cleanJid = normalizeJid(jid);
+    if (!cleanJid || !data) {
         if (typeof callback === 'function') callback(null);
         return this;
     }
@@ -489,26 +507,35 @@ if (process.env.DATABASE_URL) db.updateUser = function(jid, data, callback) {
     }
     const set = keys.map(k => `${k} = ?`).join(', ');
     const values = keys.map(k => data[k]);
-    this.run(`UPDATE users SET ${set} WHERE jid = ?`, [...values, jid], callback);
+    this.run(
+        `UPDATE users SET ${set} WHERE LOWER(TRIM(split_part(jid, ':', 1))) = ?`,
+        [...values, cleanJid],
+        callback
+    );
     return this;
 };
 
 if (process.env.DATABASE_URL) db.updateProfileField = function(jid, field, value, callback) {
+    const cleanJid = normalizeJid(jid);
     const allowedFields = new Set([
-        'name', 'birthday', 'hobby', 'gender', 'bio',
+        'name', 'birthday', 'hobby', 'interests', 'gender', 'bio',
         'title', 'game_fav', 'music_fav', 'married', 'profile_image'
     ]);
-    if (!jid || !allowedFields.has(field)) {
+    if (!cleanJid || !allowedFields.has(field)) {
         const err = new Error(`Campo de perfil no permitido o JID faltante: ${field}`);
         if (typeof callback === 'function') callback(err);
         return Promise.reject(err);
     }
     return new Promise((resolve, reject) => {
-        this.run(`UPDATE users SET ${field} = ? WHERE jid = ?`, [value, jid], (err) => {
-            if (typeof callback === 'function') callback(err || null);
-            if (err) reject(err);
-            else resolve();
-        });
+        this.run(
+            `UPDATE users SET ${field} = ? WHERE LOWER(TRIM(split_part(jid, ':', 1))) = ?`,
+            [value, cleanJid],
+            (err) => {
+                if (typeof callback === 'function') callback(err || null);
+                if (err) reject(err);
+                else resolve();
+            }
+        );
     });
 };
 
