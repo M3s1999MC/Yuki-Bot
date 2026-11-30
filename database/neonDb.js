@@ -66,6 +66,7 @@ const schema = [
         admin_only INTEGER DEFAULT 0,
         bot_active INTEGER DEFAULT 1,
         primary_bot_jid TEXT,
+        group_prefixes TEXT,
         ai_muted INTEGER DEFAULT 0
     )`,
     `CREATE TABLE IF NOT EXISTS message_counts (
@@ -170,6 +171,7 @@ function createNeonDatabase(pool) {
         await pool.query(`ALTER TABLE users ALTER COLUMN lastdaily TYPE BIGINT`);
         await pool.query(`ALTER TABLE users ALTER COLUMN lastweekly TYPE BIGINT`);
         await pool.query(`ALTER TABLE users ALTER COLUMN lastmonthly TYPE BIGINT`);
+        await pool.query(`ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS group_prefixes TEXT`);
         await pool.query(`ALTER TABLE group_settings ADD COLUMN IF NOT EXISTS ai_muted INTEGER DEFAULT 0`);
         await pool.query(`ALTER TABLE message_counts ALTER COLUMN last_message_at TYPE BIGINT`);
         await pool.query(`ALTER TABLE characters ADD COLUMN IF NOT EXISTS is_curated INTEGER DEFAULT 0`);
