@@ -53,6 +53,35 @@ function parseGroupPrefixes(rawValue) {
     return fallback.length > 0 ? fallback : [DEFAULT_PREFIX];
 }
 
+function safeGetGroup(groupJid, timeoutMs = 4000) {
+    return new Promise((resolve) => {
+        let settled = false;
+        const done = (row) => {
+            if (!settled) {
+                settled = true;
+                resolve(row || null);
+            }
+        };
+
+        const timer = setTimeout(() => done(null), timeoutMs);
+
+        try {
+            if (!db || typeof db.getSafeGroup !== 'function') {
+                clearTimeout(timer);
+                return done(null);
+            }
+            db.getSafeGroup(groupJid, (err, row) => {
+                clearTimeout(timer);
+                if (err) return done(null);
+                done(row || null);
+            });
+        } catch {
+            clearTimeout(timer);
+            done(null);
+        }
+    });
+}
+
 class CommandHandler {
     constructor() {
         this.commands = new Map();
@@ -65,14 +94,8 @@ class CommandHandler {
         if (!cleanJid || !cleanJid.endsWith('@g.us')) {
             return [DEFAULT_PREFIX];
         }
-        try {
-            const settings = await new Promise((resolve, reject) => {
-                db.getSafeGroup(cleanJid, (err, row) => (err ? reject(err) : resolve(row)));
-            });
-            return parseGroupPrefixes(settings?.group_prefixes);
-        } catch {
-            return [DEFAULT_PREFIX];
-        }
+        const settings = await safeGetGroup(cleanJid);
+        return parseGroupPrefixes(settings?.group_prefixes);
     }
 
     loadCommands() {
@@ -172,7 +195,6 @@ class CommandHandler {
         const jid = normalizeJid(m?.key?.remoteJid || m?.chat || '');
         const normalizedCmd = String(commandName || '').toLowerCase();
 
-        // Buscar comando por nombre directo o por alias
         const resolvedCommandName = this.commands.has(normalizedCmd)
             ? normalizedCmd
             : this.aliases.get(normalizedCmd);
@@ -184,16 +206,18 @@ class CommandHandler {
 
         try {
             if (jid.endsWith('@g.us')) {
-                const settings = await new Promise((resolve, reject) => {
-                    db.getSafeGroup(jid, (err, row) => (err ? reject(err) : resolve(row)));
-                });
+                const settings = await safeGetGroup(jid);
 
                 const allowedPrefixes = parseGroupPrefixes(settings?.group_prefixes);
                 if (usedPrefix && !allowedPrefixes.includes(usedPrefix)) {
                     return;
                 }
 
-                if (!settings?.bot_active && !['bot', 'botgc', 'onbot'].includes(resolvedCommandName)) {
+                const isBotActive = settings?.bot_active === undefined || settings?.bot_active === null
+                    ? true
+                    : Boolean(Number(settings.bot_active));
+
+                if (!isBotActive && !['bot', 'botgc', 'onbot'].includes(resolvedCommandName)) {
                     await sock.sendMessage(
                         jid,
                         { text: '˚₊· 🌸 *Yuki*\n✦ Estoy en pausa por aquí. Un admin puede activarme con `!bot on` ✨' },
@@ -206,6 +230,7 @@ class CommandHandler {
                 const primaryCommands = ['setprimary', 'botprincipal', 'setbot', 'delprimary', 'unsetprimary', 'quitarprimary', 'delbotprincipal'];
                 if (
                     settings?.primary_bot_jid &&
+                    currentBotJid &&
                     currentBotJid !== normalizeJid(settings.primary_bot_jid) &&
                     !primaryCommands.includes(resolvedCommandName)
                 ) {
@@ -214,7 +239,7 @@ class CommandHandler {
 
                 const requiresAdmin = Boolean(settings?.admin_only || command.adminOnly || command.botAdminOnly);
                 if (requiresAdmin) {
-                    const sender = normalizeJid(m?.key?.participant || jid);
+                    const sender = normalizeJid(m?.key?.participant || m?.participant || jid);
                     const permissions = await checkAdmin(sock, jid, sender);
                     if (!permissions.isUserAdmin) {
                         await sock.sendMessage(
@@ -239,7 +264,11 @@ class CommandHandler {
                 }
             }
 
-            // Ejecutar el comando pasando los parámetros estándar
+            const senderJid = normalizeJid(m?.key?.participant || m?.participant || jid);
+            if (senderJid && typeof db.incrementTotalCommands === 'function') {
+                db.incrementTotalCommands(senderJid);
+            }
+
             await command.execute(sock, m, args, usedPrefix || DEFAULT_PREFIX);
         } catch (error) {
             console.error(`❌ Error crítico ejecutando el comando '${resolvedCommandName}':`, error);
