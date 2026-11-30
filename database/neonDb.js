@@ -34,6 +34,7 @@ const schema = [
         afk_since BIGINT,
         profile_image TEXT,
         tickets INTEGER DEFAULT 0,
+        total_commands INTEGER DEFAULT 0,
         lastdaily BIGINT DEFAULT 0,
         lastweekly BIGINT DEFAULT 0,
         lastmonthly BIGINT DEFAULT 0
@@ -164,6 +165,7 @@ function createNeonDatabase(pool) {
         await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS title TEXT DEFAULT 'Sin título'`);
         await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS game_fav TEXT DEFAULT 'Sin asignar'`);
         await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS music_fav TEXT DEFAULT 'Sin asignar'`);
+        await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS total_commands INTEGER DEFAULT 0`);
         await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS lastdaily BIGINT DEFAULT 0`);
         await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS lastweekly BIGINT DEFAULT 0`);
         await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS lastmonthly BIGINT DEFAULT 0`);
@@ -386,6 +388,22 @@ if (process.env.DATABASE_URL) db.registerUser = function(jid, name = 'Usuario', 
         [cleanJid, storedName],
         callback
     );
+};
+
+if (process.env.DATABASE_URL) db.incrementTotalCommands = function(jid, callback) {
+    const cleanJid = normalizeJid(jid);
+    if (!cleanJid) {
+        if (typeof callback === 'function') callback(null);
+        return this;
+    }
+    this.run(
+        `INSERT INTO users (jid, name, total_commands) VALUES (?, ?, 1)
+         ON CONFLICT(jid) DO UPDATE SET
+             total_commands = COALESCE(users.total_commands, 0) + 1`,
+        [cleanJid, cleanJid.split('@')[0]],
+        callback
+    );
+    return this;
 };
 
 if (process.env.DATABASE_URL) db.updateContactName = function(contact, callback) {
