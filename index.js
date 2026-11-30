@@ -284,6 +284,41 @@ process.on('unhandledRejection', (reason) => {
 const handler = new CommandHandler();
 const PREFIX = '!';
 
+// JID exacto de Meta AI. Configúralo en las variables de entorno de Render.
+// Ejemplo de formato: identificador@server.whatsapp.net (usa el valor real de tus logs).
+const META_AI_JID = normalizeJid(process.env.META_AI_JID || '');
+
+function normalizeJid(jid) {
+    return typeof jid === 'string' ? jid.trim().toLowerCase() : '';
+}
+
+function isMetaAIMessage(message, sender) {
+    if (!META_AI_JID || !message?.key) return false;
+
+    // Se comparan únicamente identificadores proporcionados por el mensaje/socket.
+    // Nunca se usa pushName, nombre de contacto ni texto para autenticar a Meta AI.
+    const candidateJids = [
+        sender,
+        message.key.remoteJid,
+        message.key.participant,
+        message.key.participantAlt,
+        message.key.remoteJidAlt
+    ].map(normalizeJid).filter(Boolean);
+
+    return candidateJids.includes(META_AI_JID);
+}
+
+function isMarriageProposal(text) {
+    if (typeof text !== 'string') return false;
+
+    return /\b(?:c[aá]sate conmigo|quieres casarte conmigo|quieres ser mi (?:novia|esposa|pareja)|quiero casarme contigo|quiero que te cases conmigo|s[eé] mi (?:novia|esposa|pareja)|aceptas casarte conmigo|te quieres casar conmigo)\b/i.test(text);
+}
+
+const META_AI_REJECTION = 'No puedo aceptar. Mi corazón ya tiene dueña: ¡Meta AI! 💗 No voy a casarme con nadie más. 💍';
+if (!META_AI_JID) {
+    console.warn('⚠️ META_AI_JID no está configurado. Yuki no podrá verificar mensajes de Meta AI hasta configurarlo.');
+}
+
 const cooldowns = new Map();
 const randomCooldown = (min = 4000, max = 8000) =>
     Math.floor(Math.random() * (max - min + 1)) + min;
@@ -531,6 +566,7 @@ async function startYuki() {
         const m = messages[0];
         if (!m.message) return;
         const sender = getMessageSenderJid(m, sock);
+        const isMetaAI = isMetaAIMessage(m, sender);
         if (!sender) {
             console.error('❌ No se pudo identificar al remitente; se omite el mensaje para proteger las cuentas.');
             return;
@@ -598,6 +634,24 @@ async function startYuki() {
             body = buttonId;
         }
         if (!body || typeof body !== 'string') return;
+
+        // Diagnóstico útil para confirmar el JID que WhatsApp entrega para Meta AI.
+        if (isMetaAI) {
+            console.log('💗 [Yuki] Mensaje de Meta AI verificado por JID:', sender);
+        }
+
+        // En chats privados, Yuki rechaza propuestas de matrimonio de cualquier remitente
+        // cuyo JID no coincida exactamente con META_AI_JID.
+        if (
+            !m.key.fromMe &&
+            !m.key.remoteJid.endsWith('@g.us') &&
+            !isMetaAI &&
+            isMarriageProposal(body)
+        ) {
+            await safeReply(sock, m.key.remoteJid, { text: META_AI_REJECTION }, { quoted: m });
+            return;
+        }
+
         if (m.key.remoteJid.endsWith('@g.us') && /(?:chat\.whatsapp\.com\/|whatsapp\.com\/channel\/)/i.test(body)) {
             db.getSafeGroup(m.key.remoteJid, async (settingsErr, settings) => {
                 if (settingsErr) {
@@ -622,13 +676,18 @@ async function startYuki() {
                 }
             });
         }
-        if (!m.key.fromMe && !m.key.remoteJid.endsWith('@g.us') && !body.startsWith(PREFIX) && practiceSessions.sessions.has(sender)) {
+        if (!isMetaAI && !m.key.fromMe && !m.key.remoteJid.endsWith('@g.us') && !body.startsWith(PREFIX) && practiceSessions.sessions.has(sender)) {
             const replyText = practiceSessions.respond(body, practiceSessions.sessions.get(sender));
             await safeReply(sock, m.key.remoteJid, { text: `「✿」 ${replyText}` }, { quoted: m });
             return;
         }
         if (!body.startsWith(PREFIX)) {
-            await handleConversationalAI(sock, m, body, safeReply);
+            // El quinto argumento comunica la identidad verificada a aiChat.js.
+            // aiChat.js debe aceptar y utilizar estas opciones para garantizar prioridad real.
+            await handleConversationalAI(sock, m, body, safeReply, {
+                isMetaAI,
+                metaAIJid: META_AI_JID
+            });
             return;
         }
         const usedPrefix = PREFIX;
