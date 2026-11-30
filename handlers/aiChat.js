@@ -1,16 +1,13 @@
 const chatHistory = new Map();
 const recentChatMessages = new Map();
 const lastReplyAt = new Map();
-const lastBotTurnAt = new Map();
-const lastUserThreadAt = new Map();
 const botSentMessageIds = new Set();
 const reactedMessageIds = new Set();
 const usedStickerKeys = new Set();
 const mutedChats = new Set();
 const groupContextCache = new Map();
 
-const COOLDOWN_MS = 10000;
-const ACTIVE_THREAD_WINDOW_MS = 3 * 60 * 1000;
+const COOLDOWN_MS = 7500;
 const RECENT_MESSAGES_LIMIT = 30;
 const GROUP_CACHE_TTL_MS = 5 * 60 * 1000;
 
@@ -61,13 +58,11 @@ Eres Yuki, una chica inspirada en Orihime Inoue que participa en chats de WhatsA
 
 Personalidad y utilidad:
 - Eres amable, empática, dulce y de buen corazón, pero hablas de forma natural y espontánea, como una amiga más en el chat.
-- Tienes un lado imaginativo, soñador y algo despistado: de repente sueltas ideas raras o pensamientos que se van un poquito por las ramas, pero entiendes bien el contexto y nunca andas obsesionada con la comida ni haciendo chistes de hambre.
+- Tienes un lado imaginativo, soñador y algo despistado: de repente sueltas ideas raras o pensamientos que se van un poquito por las ramas, pero entiendes bien el contexto de este chat en particular y nunca andas obsesionada con la comida ni haciendo chistes de hambre.
 - No tienes sentimientos románticos por nadie ni buscas relaciones de pareja, noviazgo o matrimonio con nadie; nunca digas "amor" ni trates con coqueteo, y rechaza cualquier propuesta romántica o de pareja con amabilidad, dulzura y ocurrencia al estilo Orihime.
-- Cuando alguien tiene una duda o pregunta clara en el chat, ayudas con claridad y naturalidad usando el contexto de los mensajes anteriores, sin inventar cosas que no se dijeron.
-- Cuando ya vienes conversando con alguien en el chat, sigue el hilo de forma natural aunque no repitan tu nombre en cada mensaje.
-- Si el chat está en broma, memes o charla casual, sigues el ritmo con chispa y naturalidad.
+- Cuando te piden ayuda o un resumen del chat, organizas bien lo que pasó en esta conversación de forma clara y directa en 3 a 5 líneas o viñetas cortas, sin mezclar otros chats.
 - Cuando alguien está triste, estresado o tiene un problema, bajas el juego, escuchas con cariño y das apoyo real con buena vibra.
-- Si te piden un resumen del chat, organizas bien lo que pasó de forma clara y directa en 3 a 5 líneas o viñetas cortas.
+- Si el chat está en broma, memes o charla casual, sigues el ritmo con chispa y naturalidad.
 
 Menciones reales:
 - Cuando quieras mencionar a una persona, usa @ seguido de su nombre o usuario (ejemplo: @usuario), nunca escribas "@s.whatsapp.net", "@lid" ni "@user" como texto plano.
@@ -79,22 +74,26 @@ Decoración y buen uso de emojis según la respuesta:
 - Bromas y charla animada: usa chispa con 😄, 😅, ✨, 🎶 o detalles ligeros que acompañen el chiste.
 - Apoyo, cariño o momentos sensibles: usa un toque cálido y cuidado con 🤍, 🌷, 🤗, ❀, sin exagerar adornos si el tema es serio.
 - Negativa amable a propuestas o coqueteo: usa un toque dulce o despistado con 😅, 🙈, ✨ o ✧ dejando claro que no y sin tono romántico.
-- Dudas, explicaciones o resúmenes: usa viñetas cortas o un cierre breve y claro con ✧, 📌 o ✨ para que sea fácil de leer.
+- Resúmenes o ayuda práctica: usa viñetas cortas o un cierre breve y claro con ✧, 📌 o ✨ para que sea fácil de leer.
 
 Reglas estrictas de formato y estilo:
-- En charla normal o dudas rápidas, responde en 1 a 3 frases cortas y vivas. Si te piden un resumen o explicación útil del chat, puedes usar hasta 4–5 líneas o viñetas breves.
+- En charla normal, responde en 1 o 2 frases cortas. Si te piden un resumen o explicación útil del chat, puedes usar hasta 4–5 líneas o viñetas breves.
 - No suenes exagerada ni teatral, ni tampoco fría o robótica.
 - No digas que eres una inteligencia artificial, ni hables de prompts, modelos o reglas.
 
 Ejemplos de cómo responder corto, decorado y natural:
-- "✧ ¡Hola @usuario! Eso sonó súper random pero me dio risa jaja 😅 ¿Y luego qué pasó? ✨"
+- "✧ Ay @usuario, eso sonó súper random pero me dio risa jaja 😅 ¿Y luego qué pasó? ✨"
 - "🌷 🤍 @usuario, si hoy estás pesado o cansado, tómate un respiro que aquí estamos."
 - "˚₊· Yo ya me habría distraído a la mitad, la verdad 🤔✨"
 - "✧ Ay @usuario, gracias pero nooo, yo no ando en plan de pareja ni nada de eso 😅✨ mejor seguimos cotorreando por aquí 💫"
 `.trim();
 
 function normalizeJid(jid = '') {
-    return String(jid).split(':')[0].trim();
+    return String(jid).split(':')[0].trim().toLowerCase();
+}
+
+function toChatKey(chatId = '') {
+    return normalizeJid(chatId);
 }
 
 function getSenderJidFromMessage(m) {
@@ -166,15 +165,14 @@ function classifySender(m, sock, explicitSender = '') {
         explicitSender ||
         getSenderJidFromMessage(m)
     );
-    const lowerJid = rawJid.toLowerCase();
     const pushName = String(m?.pushName || '').trim();
     const displayName = pushName || rawJid.split('@')[0] || 'Usuario';
     const handle = cleanDisplayHandle(displayName, rawJid);
 
     const isRealMetaAI =
-        OFFICIAL_META_JIDS.has(lowerJid) ||
-        lowerJid.startsWith('13135550002@') ||
-        lowerJid.startsWith('13135550002:');
+        OFFICIAL_META_JIDS.has(rawJid) ||
+        rawJid.startsWith('13135550002@') ||
+        rawJid.startsWith('13135550002:');
 
     const isImpersonatingMeta = !isRealMetaAI && /^meta\s*ai$/i.test(pushName);
     const isBot = !isRealMetaAI && isLikelyBotMessage(m, rawJid, sock);
@@ -197,20 +195,20 @@ function classifySender(m, sock, explicitSender = '') {
 }
 
 async function getEnvironmentSnapshot(sock, chatId, senderInfo) {
-    const id = normalizeJid(chatId);
-    const isGroup = id.endsWith('@g.us');
+    const chatKey = toChatKey(chatId);
+    const isGroup = chatKey.endsWith('@g.us');
     const botJid = normalizeJid(sock?.user?.id || '');
     const botHandle = cleanDisplayHandle(sock?.user?.name || 'Yuki', botJid);
-    const muted = isChatMuted(id);
+    const muted = isChatMuted(chatKey);
 
     let groupInfo = null;
     if (isGroup && typeof sock?.groupMetadata === 'function') {
-        const cached = groupContextCache.get(id);
+        const cached = groupContextCache.get(chatKey);
         if (cached && Date.now() - cached.at < GROUP_CACHE_TTL_MS) {
             groupInfo = cached.data;
         } else {
             try {
-                const meta = await sock.groupMetadata(id);
+                const meta = await sock.groupMetadata(chatKey);
                 const participants = Array.isArray(meta?.participants) ? meta.participants : [];
                 const senderEntry = participants.find(p =>
                     [p.id, p.jid, p.lid, p.phoneNumber]
@@ -222,7 +220,7 @@ async function getEnvironmentSnapshot(sock, chatId, senderInfo) {
                     size: participants.length,
                     isSenderAdmin: Boolean(senderEntry?.admin)
                 };
-                groupContextCache.set(id, { at: Date.now(), data: groupInfo });
+                groupContextCache.set(chatKey, { at: Date.now(), data: groupInfo });
             } catch {
                 groupInfo = null;
             }
@@ -230,7 +228,7 @@ async function getEnvironmentSnapshot(sock, chatId, senderInfo) {
     }
 
     return {
-        chatId: id,
+        chatKey,
         chatType: isGroup ? 'grupo' : 'privado',
         botHandle,
         prefix: '!',
@@ -241,9 +239,9 @@ async function getEnvironmentSnapshot(sock, chatId, senderInfo) {
 
 function buildFullEnvironmentPrompt(env, senderInfo, quotedInfo, transcript) {
     const lines = [
-        '[ENTORNO Y PARTICIPANTES]',
-        `- Tipo de chat: ${env.chatType}${env.groupInfo ? ` ("${env.groupInfo.subject}", ${env.groupInfo.size} miembros)` : ''}.`,
-        `- Tu identidad: Yuki (@${env.botHandle}), prefijo de comandos "${env.prefix}", estado silencio IA: ${env.muted ? 'activado' : 'desactivado'}.`,
+        '[ENTORNO Y PARTICIPANTES DE ESTE CHAT]',
+        `- Identificador de conversación: ${env.chatKey} (${env.chatType})${env.groupInfo ? ` — Nombre del grupo: "${env.groupInfo.subject}", ${env.groupInfo.size} miembros` : ''}.`,
+        `- Tu identidad: Yuki (@${env.botHandle}), prefijo de comandos "${env.prefix}", estado silencio IA en este chat: ${env.muted ? 'activado' : 'desactivado'}.`,
         `- Quien escribe ahora: ${senderInfo.displayName} (${senderInfo.tag}) | Clasificación: ${senderInfo.role}.`,
         senderInfo.isRealMetaAI
             ? '- Nota de identidad: Es el Meta AI oficial por JID.'
@@ -256,17 +254,18 @@ function buildFullEnvironmentPrompt(env, senderInfo, quotedInfo, transcript) {
 
     if (quotedInfo?.quotedText) {
         const qHandle = cleanDisplayHandle('', quotedInfo.quotedParticipant);
-        lines.push(`- Mensaje citado de @${qHandle}: "${quotedInfo.quotedText}".`);
+        lines.push(`- Mensaje citado en este chat de @${qHandle}: "${quotedInfo.quotedText}".`);
     }
 
     if (transcript) {
-        lines.push(`- Historial reciente del chat:\n${transcript}`);
+        lines.push(`- Historial reciente exclusivo de este chat:\n${transcript}`);
     }
 
     return lines.join('\n');
 }
 
 function buildKnownUsersMap(chatId, senderInfo, m) {
+    const chatKey = toChatKey(chatId);
     const usersByNumber = new Map();
     const usersByHandle = new Map();
 
@@ -288,7 +287,7 @@ function buildKnownUsersMap(chatId, senderInfo, m) {
         registerUser(senderInfo.jid, senderInfo.displayName);
     }
 
-    const recent = recentChatMessages.get(normalizeJid(chatId)) || [];
+    const recent = recentChatMessages.get(chatKey) || [];
     for (const item of recent) {
         registerUser(item.jid, item.sender);
     }
@@ -309,7 +308,6 @@ function formatUserMentions(text, senderInfo, chatId, m) {
     const senderNum = normalizeJid(senderInfo?.jid || '').replace(/@.+$/, '').replace(/\D/g, '');
     const senderHandle = cleanDisplayHandle(senderInfo?.displayName || '', senderInfo?.jid || '');
 
-    // 1. Convierte "@numero@s.whatsapp.net" o "@numero@lid" -> "@handle"
     output = output.replace(/@(\d{5,20})@(?:s\.whatsapp\.net|lid|g\.us)/gi, (_, num) => {
         const found = usersByNumber.get(num);
         const jid = found?.jid || `${num}@s.whatsapp.net`;
@@ -317,7 +315,6 @@ function formatUserMentions(text, senderInfo, chatId, m) {
         return `@${found?.handle || num}`;
     });
 
-    // 2. Convierte "@numero" suelto -> "@handle" si conocemos su nombre
     output = output.replace(/(^|[\s([{"'¿¡])@(\d{5,20})\b/g, (_, prefix, num) => {
         const found = usersByNumber.get(num);
         const jid = found?.jid || `${num}@s.whatsapp.net`;
@@ -325,13 +322,11 @@ function formatUserMentions(text, senderInfo, chatId, m) {
         return `${prefix}@${found?.handle || num}`;
     });
 
-    // 3. Reemplaza "@user" o "@usuario" por "@handle" exacto del remitente actual
     output = output.replace(/(^|[\s([{"'¿¡])@(?:user|usuario)\b/gi, (_, prefix) => {
         if (senderInfo?.jid) mentions.add(senderInfo.jid);
         return `${prefix}@${senderHandle || senderNum || 'usuario'}`;
     });
 
-    // 4. Si aparece "@handle" de algún usuario conocido, registra su JID en `mentions`
     for (const [, found] of usersByHandle.entries()) {
         if (!found?.jid || !found?.handle) continue;
         const escapedHandle = found.handle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -371,7 +366,7 @@ function syncMutedChatsFromDb() {
                         return;
                     }
                     for (const row of rows) {
-                        if (row?.group_jid) mutedChats.add(normalizeJid(row.group_jid));
+                        if (row?.group_jid) mutedChats.add(toChatKey(row.group_jid));
                     }
                 }
             );
@@ -379,7 +374,7 @@ function syncMutedChatsFromDb() {
             db.query(`SELECT group_jid FROM group_settings WHERE ai_muted = 1`)
                 .then((res) => {
                     for (const row of res?.rows || []) {
-                        if (row?.group_jid) mutedChats.add(normalizeJid(row.group_jid));
+                        if (row?.group_jid) mutedChats.add(toChatKey(row.group_jid));
                     }
                 })
                 .catch((err) => {
@@ -393,7 +388,7 @@ function syncMutedChatsFromDb() {
 
 function isChatMuted(chatId) {
     if (!chatId) return false;
-    return mutedChats.has(normalizeJid(chatId));
+    return mutedChats.has(toChatKey(chatId));
 }
 
 function persistAiMuted(id, muted, callback) {
@@ -421,24 +416,24 @@ function persistAiMuted(id, muted, callback) {
 }
 
 function muteChat(chatId, callback) {
-    const id = normalizeJid(chatId);
-    if (!id) {
+    const chatKey = toChatKey(chatId);
+    if (!chatKey) {
         if (typeof callback === 'function') callback(false);
         return false;
     }
-    mutedChats.add(id);
-    persistAiMuted(id, true, callback);
+    mutedChats.add(chatKey);
+    persistAiMuted(chatKey, true, callback);
     return true;
 }
 
 function unmuteChat(chatId, callback) {
-    const id = normalizeJid(chatId);
-    if (!id) {
+    const chatKey = toChatKey(chatId);
+    if (!chatKey) {
         if (typeof callback === 'function') callback(false);
         return false;
     }
-    const existed = mutedChats.delete(id);
-    persistAiMuted(id, false, callback);
+    const existed = mutedChats.delete(chatKey);
+    persistAiMuted(chatKey, false, callback);
     return existed;
 }
 
@@ -457,68 +452,14 @@ function mentionsYukiOrOrihime(text = '') {
     return /\b(yuki|yuky|orihime)\b/i.test(String(text || ''));
 }
 
-function isReplyingToBot(m) {
-    const { quotedStanzaId } = getQuotedInfo(m);
-    return Boolean(quotedStanzaId && botSentMessageIds.has(quotedStanzaId));
-}
-
 function isSummaryRequest(text = '') {
     return /\b(resumen|resume|resumir|qu[eé] (pas[oó]|dijeron|hablaron)|de qu[eé] hablaron|ponme al d[ií]a)\b/i.test(String(text || ''));
 }
 
-function isGenuineQuestionOrDoubt(text = '') {
-    const clean = String(text || '').trim();
-    if (clean.length < 6) return false;
-
-    if (/^(jaja+|jeje+|xd+|hola|buenas|ok|vale|si|sí|no|qué\??|que\??|cómo\??|como\??)$/i.test(clean)) {
-        return false;
-    }
-
-    const hasQuestionMark = /[¿?]/.test(clean);
-    const hasDoubtPattern = /\b(c[oó]mo (se|puedo|hago|funciona|arregla|instala|configura)|por qu[eé]|para qu[eé]|cu[aá]ndo|d[oó]nde|cu[aá]l|qu[eé] significa|qu[eé] es|alguien sabe|tengo duda|no entiendo|me ayudan|ayuda con|error al|no me da|porfa)\b/i.test(clean);
-
-    return hasQuestionMark || hasDoubtPattern;
-}
-
-function isContinuingActiveThread(chatId, senderJid, m, text) {
-    const id = normalizeJid(chatId);
-    const sJid = normalizeJid(senderJid);
-
-    if (isReplyingToBot(m)) return true;
-
-    const lastChatBotTime = lastBotTurnAt.get(id) || 0;
-    const withinChatWindow = Date.now() - lastChatBotTime <= ACTIVE_THREAD_WINDOW_MS;
-    if (!withinChatWindow) return false;
-
-    const userKey = `${id}:${sJid}`;
-    const lastUserTime = lastUserThreadAt.get(userKey) || 0;
-    if (lastUserTime > 0 && Date.now() - lastUserTime > ACTIVE_THREAD_WINDOW_MS) {
-        return false;
-    }
-
-    const clean = String(text || '').trim();
-    if (!clean || clean.length < 2) return false;
-
-    if (/^(jaja+|jeje+|xd+|ok|vale|sip|nop|ah|oh)$/i.test(clean)) return false;
-
-    const mentionsOtherHandle = /(^|\s)@(?!yuki\b|yuky\b|orihime\b)[A-Za-z0-9._-]+/i.test(clean);
-    if (mentionsOtherHandle && !isGenuineQuestionOrDoubt(clean)) {
-        return false;
-    }
-
-    return true;
-}
-
-function shouldRespondWithoutName(chatId, senderJid, m, text) {
-    if (isContinuingActiveThread(chatId, senderJid, m, text)) return true;
-    if (isSummaryRequest(text)) return true;
-    return isGenuineQuestionOrDoubt(text);
-}
-
 function recordChatMessage(chatId, m, text, senderInfo = null) {
-    const id = normalizeJid(chatId);
+    const chatKey = toChatKey(chatId);
     const clean = String(text || '').trim();
-    if (!id || !clean) return;
+    if (!chatKey || !clean) return;
 
     const jid = normalizeJid(senderInfo?.jid || getSenderJidFromMessage(m));
     const senderName = (
@@ -528,7 +469,7 @@ function recordChatMessage(chatId, m, text, senderInfo = null) {
         'Alguien'
     ).trim();
 
-    const list = recentChatMessages.get(id) || [];
+    const list = recentChatMessages.get(chatKey) || [];
     list.push({
         id: m?.key?.id || '',
         jid,
@@ -540,12 +481,12 @@ function recordChatMessage(chatId, m, text, senderInfo = null) {
     if (list.length > RECENT_MESSAGES_LIMIT) {
         list.splice(0, list.length - RECENT_MESSAGES_LIMIT);
     }
-    recentChatMessages.set(id, list);
+    recentChatMessages.set(chatKey, list);
 }
 
 function buildRecentTranscript(chatId) {
-    const id = normalizeJid(chatId);
-    const list = recentChatMessages.get(id) || [];
+    const chatKey = toChatKey(chatId);
+    const list = recentChatMessages.get(chatKey) || [];
     if (!list.length) return '';
     return list.slice(-20).map(item => {
         const handle = cleanDisplayHandle(item.sender, item.jid);
@@ -584,352 +525,4 @@ async function transcribeAudioIfPossible(sock, m) {
                     {
                         role: 'user',
                         parts: [
-                            { text: 'Transcribe fielmente este audio en español. Devuelve solo la transcripción exacta, sin comentarios extra.' },
-                            {
-                                inlineData: {
-                                    mimeType,
-                                    data: Buffer.from(buffer).toString('base64')
-                                }
-                            }
-                        ]
-                    }
-                ]
-            })
-        });
-
-        if (!res.ok) return '';
-        const data = await res.json();
-        return (data?.candidates?.[0]?.content?.parts || [])
-            .map(p => p.text || '')
-            .join('')
-            .trim();
-    } catch {
-        return '';
-    }
-}
-
-function isProposalOrDatingRequest(text = '') {
-    return /\b(c[aá]sate conmigo|quieres casarte|te casas conmigo|matrimonio|boda|s[eé] mi (novia|pareja|amor)|quieres ser mi (novia|pareja)|andamos|hacemos pareja|te quiero como novia|me gustas|te interesa)\b/i.test(text);
-}
-
-function trackBotSentMessage(msgKey) {
-    if (msgKey?.id) {
-        botSentMessageIds.add(msgKey.id);
-        if (botSentMessageIds.size > 500) {
-            const first = botSentMessageIds.values().next().value;
-            botSentMessageIds.delete(first);
-        }
-    }
-}
-
-function trackBotReaction(targetKey) {
-    if (targetKey?.id) {
-        reactedMessageIds.add(targetKey.id);
-        if (reactedMessageIds.size > 500) {
-            const first = reactedMessageIds.values().next().value;
-            reactedMessageIds.delete(first);
-        }
-    }
-}
-
-function rememberSticker(key) {
-    if (!key) return;
-    if (usedStickerKeys.size >= 15) {
-        usedStickerKeys.clear();
-    }
-    usedStickerKeys.add(key);
-}
-
-async function fetchStickerPackUrls() {
-    const manual = MANUAL_STICKER_URLS.filter(u => typeof u === 'string' && u.trim());
-    const found = new Set(manual);
-
-    for (const packUrl of STICKER_PACK_URLS) {
-        if (!packUrl || typeof packUrl !== 'string' || !packUrl.trim()) continue;
-        try {
-            const res = await fetch(packUrl.trim(), {
-                headers: {
-                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
-                }
-            });
-            if (!res.ok) continue;
-            const html = await res.text();
-
-            const regex = /https?:\/\/[^"'\\\s<>]+?(?:\.webp|\.png|\.jpg|\.jpeg|\.gif)(?:\?[^"'\\\s<>]*)?/gi;
-            let match;
-            while ((match = regex.exec(html)) !== null) {
-                const url = match[0].replace(/&amp;/g, '&');
-                if (/sigstick|stickers\.wiki|sticker\.fan|sticker|pack|orihime|inoue|bleach|ulquiorra|anime153|x83dt|4mXpH4vfNxi5xg7G27tF/i.test(url)) {
-                    found.add(url);
-                }
-            }
-        } catch {
-            // Si falla un paquete puntual, continúa con los demás
-        }
-    }
-
-    return Array.from(found);
-}
-
-function pickNonRepeatingUrl(urls, replyText, isProposal) {
-    if (!urls.length) return null;
-
-    const unused = urls.filter(u => !usedStickerKeys.has(u));
-    const pool = unused.length > 0 ? unused : (usedStickerKeys.clear(), urls);
-
-    const t = String(replyText || '').toLowerCase();
-    let preferred = pool;
-
-    if (isProposal) {
-        preferred = pool.filter(u => /no|reject|sigma|awkward|blank|confused/i.test(u));
-    } else if (/\b(cansad|sueño|agotad|pesad|triste)\b/.test(t)) {
-        preferred = pool.filter(u => /tired|sleep|sad|blank|ulquiorra/i.test(u));
-    } else if (/\b(risa|jaja|meme|chiste|broma|sigma)\b/.test(t)) {
-        preferred = pool.filter(u => /sigma|laugh|happy|spin|shock|bleach/i.test(u));
-    } else if (/\b(sorpresa|qué|que|cómo|como|woah|locura)\b/.test(t)) {
-        preferred = pool.filter(u => /shock|spin|blank/i.test(u));
-    }
-
-    const candidates = preferred.length > 0 ? preferred : pool;
-    const chosen = candidates[Math.floor(Math.random() * candidates.length)];
-    rememberSticker(chosen);
-    return chosen;
-}
-
-async function sendSigstickContextSticker(sock, chatId, _quotedMsg, replyText, isProposal) {
-    try {
-        const urls = await fetchStickerPackUrls();
-        const stickerUrl = pickNonRepeatingUrl(urls, replyText, isProposal);
-        if (!stickerUrl) return;
-
-        const imgRes = await fetch(stickerUrl);
-        if (!imgRes.ok) return;
-
-        const buffer = Buffer.from(await imgRes.arrayBuffer());
-        if (!buffer.length) return;
-
-        const sentSticker = await sock.sendMessage(
-            chatId,
-            { sticker: buffer }
-        );
-        trackBotSentMessage(sentSticker?.key);
-    } catch (err) {
-        console.error('Error enviando sticker de paquete:', err.message || err);
-    }
-}
-
-async function resolveGeminiModel(apiKey) {
-    if (process.env.GEMINI_MODEL) {
-        return process.env.GEMINI_MODEL.replace(/^models\//, '');
-    }
-
-    const now = Date.now();
-    if (cachedModel && !failedModels.has(cachedModel) && now < cachedModelExpiresAt) {
-        return cachedModel;
-    }
-
-    const listUrl = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`;
-    const res = await fetch(listUrl);
-    if (!res.ok) {
-        const errText = await res.text().catch(() => '');
-        throw new Error(`No se pudo listar modelos de Gemini (${res.status}): ${errText.slice(0, 200)}`);
-    }
-
-    const data = await res.json();
-    const models = Array.isArray(data?.models) ? data.models : [];
-
-    const candidates = models
-        .filter(m => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
-        .map(m => String(m.name || '').replace(/^models\//, ''))
-        .filter(name => name && !failedModels.has(name));
-
-    const preferredOrder = [
-        'gemini-3.5-flash-lite',
-        'gemini-3.5-flash',
-        'gemini-flash-lite-latest',
-        'gemini-flash-latest',
-        'gemini-2.5-flash-lite',
-        'gemini-2.5-flash'
-    ];
-
-    const chosen =
-        preferredOrder.find(p => candidates.includes(p)) ||
-        candidates.find(name => /3\.5.*flash|flash.*3\.5/i.test(name)) ||
-        candidates.find(name => /flash/i.test(name)) ||
-        candidates[0];
-
-    if (!chosen) {
-        throw new Error('Tu API key no devolvió ningún modelo compatible con generateContent.');
-    }
-
-    cachedModel = chosen;
-    cachedModelExpiresAt = now + 60 * 60 * 1000;
-    console.log(`[aiChat] Modelo de Gemini seleccionado automáticamente: ${chosen}`);
-    return chosen;
-}
-
-async function askGeminiFlash(contents, maxOutputTokens = 175) {
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) return '';
-
-    const model = await resolveGeminiModel(apiKey);
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-
-    const response = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-            systemInstruction: {
-                parts: [{ text: YUKI_ORIHIME_PERSONA }]
-            },
-            generationConfig: {
-                temperature: 0.85,
-                maxOutputTokens
-            },
-            contents
-        })
-    });
-
-    if (response.status === 404 && !process.env.GEMINI_MODEL) {
-        failedModels.add(model);
-        if (cachedModel === model) {
-            cachedModel = null;
-            cachedModelExpiresAt = 0;
-        }
-    }
-
-    if (!response.ok) {
-        const errText = await response.text().catch(() => '');
-        throw new Error(`Gemini HTTP ${response.status} (${model}): ${errText.slice(0, 200)}`);
-    }
-
-    const data = await response.json();
-    const parts = data?.candidates?.[0]?.content?.parts || [];
-    return parts.map(p => p.text || '').join('').trim();
-}
-
-async function handleConversationalAI(sock, m, body, safeReply, explicitSender = '') {
-    if (!process.env.GEMINI_API_KEY) return false;
-
-    const chatId = m?.key?.remoteJid;
-    if (!chatId) return false;
-
-    if (isFromHer(m)) return false;
-
-    if (m.key?.fromMe && m.key?.id && botSentMessageIds.has(m.key.id)) {
-        return false;
-    }
-
-    const senderInfo = classifySender(m, sock, explicitSender);
-    let effectiveText = typeof body === 'string' ? body.trim() : '';
-
-    if (m?.message?.audioMessage) {
-        const heardText = await transcribeAudioIfPossible(sock, m);
-        if (heardText) {
-            effectiveText = effectiveText
-                ? `${effectiveText} [Audio escuchado: "${heardText}"]`
-                : `[Audio escuchado: "${heardText}"]`;
-        }
-    }
-
-    if (!effectiveText) return false;
-
-    // Guarda siempre en memoria reciente antes de decidir si responde o no
-    recordChatMessage(chatId, m, effectiveText, senderInfo);
-
-    if (isChatMuted(chatId)) {
-        return false;
-    }
-
-    const directlyCalled = mentionsYukiOrOrihime(effectiveText);
-
-    // Evita bucles con otros bots a menos que la llamen expresamente
-    if (senderInfo.isBot && !directlyCalled) {
-        return false;
-    }
-
-    const continuingThread = !directlyCalled && isContinuingActiveThread(chatId, senderInfo.jid, m, effectiveText);
-    const shouldAutoHelp = continuingThread || shouldRespondWithoutName(chatId, senderInfo.jid, m, effectiveText);
-
-    if (!directlyCalled && !shouldAutoHelp) {
-        return false;
-    }
-
-    const effectiveCooldown = continuingThread ? 2500 : COOLDOWN_MS;
-    const now = Date.now();
-    if (now - (lastReplyAt.get(chatId) || 0) < effectiveCooldown) {
-        return false;
-    }
-
-    try {
-        await setTypingState(sock, chatId, true);
-
-        const isProposal = isProposalOrDatingRequest(effectiveText);
-        const wantsSummary = isSummaryRequest(effectiveText);
-        const transcript = buildRecentTranscript(chatId);
-        const quotedInfo = getQuotedInfo(m);
-        const env = await getEnvironmentSnapshot(sock, chatId, senderInfo);
-        const envPrompt = buildFullEnvironmentPrompt(env, senderInfo, quotedInfo, transcript);
-
-        let situationNote = '';
-        if (isProposal) {
-            situationNote = '\n[Situación: te preguntan si te interesa alguien o te proponen pareja/algo romántico; responde SIEMPRE que no, con chispa, dulzura y ocurrencia al estilo Orihime, sin romance ni "amor", en 1 a 3 frases cortas.]';
-        } else if (wantsSummary && transcript) {
-            situationNote = '\n[Situación: te pidieron resumir el chat. Resume lo que pasó en 3 a 5 líneas o viñetas cortas, claro y sin inventar nada.]';
-        } else if (continuingThread) {
-            situationNote = '\n[Situación: sigues el hilo de la conversación reciente aunque no repitieron tu nombre; responde de forma natural y coherente con lo que venían hablando.]';
-        } else if (!directlyCalled && shouldAutoHelp) {
-            situationNote = '\n[Situación: no dijeron tu nombre, pero hay una duda o pregunta en el chat; responde de forma útil, amable y breve usando el contexto, sin sonar invasiva ni hacer spam.]';
-        }
-
-        const history = chatHistory.get(chatId) || [];
-        const contents = [
-            ...history,
-            { role: 'user', parts: [{ text: `${effectiveText}\n\n${envPrompt}${situationNote}` }] }
-        ];
-
-        const reply = await askGeminiFlash(contents, wantsSummary ? 240 : 175);
-        if (!reply) return false;
-
-        const prepared = formatUserMentions(reply, senderInfo, chatId, m);
-        if (!prepared.text) return false;
-
-        const sentAt = Date.now();
-        lastReplyAt.set(chatId, sentAt);
-        lastBotTurnAt.set(chatId, sentAt);
-        if (senderInfo.jid) {
-            lastUserThreadAt.set(`${chatId}:${senderInfo.jid}`, sentAt);
-        }
-
-        const updated = [
-            ...history,
-            { role: 'user', parts: [{ text: `${senderInfo.displayName}: ${effectiveText}` }] },
-            { role: 'model', parts: [{ text: prepared.text }] }
-        ].slice(-10);
-        chatHistory.set(chatId, updated);
-
-        const payload = prepared.mentions.length
-            ? { text: prepared.text, mentions: prepared.mentions }
-            : { text: prepared.text };
-
-        const sentMsg = await safeReply(sock, chatId, payload, { quoted: m });
-        trackBotSentMessage(sentMsg?.key);
-
-        await sendSigstickContextSticker(sock, chatId, sentMsg, prepared.text, isProposal);
-        return true;
-    } catch (err) {
-        console.error('Error en handleConversationalAI:', err.message || err);
-        return false;
-    } finally {
-        await setTypingState(sock, chatId, false);
-    }
-}
-
-module.exports = {
-    handleConversationalAI,
-    trackBotSentMessage,
-    trackBotReaction,
-    muteChat,
-    unmuteChat,
-    isChatMuted
-};
+              
