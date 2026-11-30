@@ -163,25 +163,6 @@ module.exports = {
             const progressPercent = Math.min(100, Math.floor((progressCurrent / expStep) * 100));
             const rankPos = await getRankPosition(target, expNum);
 
-            const haremCount = Math.max(
-                0,
-                Number(
-                    data?.harem_count ??
-                    data?.harem ??
-                    data?.total_harem ??
-                    0
-                )
-            );
-            const haremValue = Math.max(
-                0,
-                Number(
-                    data?.harem_value ??
-                    data?.valor_total ??
-                    data?.total_value ??
-                    0
-                )
-            );
-
             const wallet = Math.max(0, Number(data?.wallet || 0));
             const bank = Math.max(0, Number(data?.bank || 0));
             const coins = Math.max(0, Number(data?.coins || 0));
@@ -226,8 +207,6 @@ module.exports = {
                 `✨ Intereses: *${interests}*`,
                 '',
                 `⏝ ⚥ género ⚥ : *${gender}*`,
-                '',
-                `Harem: *${formatNumber(haremCount)}* · Valor total: *${formatNumber(haremValue)}*`,
                 '',
                 `Bolívares totales: *${formatNumber(totalBolivares)}* · Comandos totales: *${formatNumber(totalCommands)}*`,
                 '',
