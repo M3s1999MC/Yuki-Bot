@@ -7,6 +7,12 @@ function normalizeJid(jid = '') {
     return String(jid || '').split(':')[0].trim().toLowerCase();
 }
 
+function extractDigits(jid = '') {
+    const clean = normalizeJid(jid);
+    const userPart = clean.split('@')[0] || '';
+    return userPart.replace(/\D/g, '');
+}
+
 function getUsedCommand(m, defaultName = 'gprefix') {
     const body = String(
         m?.message?.conversation ||
@@ -60,7 +66,7 @@ function parsePrefixes(rawValue) {
             return clean.length > 0 ? clean : [DEFAULT_PREFIX];
         }
     } catch {
-        // Si estaba guardado como texto plano separado por comas o espacios
+        // Fallback si estaba guardado como texto plano separado por comas o espacios
     }
 
     const fallback = Array.from(
@@ -133,23 +139,74 @@ async function saveGroupPrefixes(groupJid, prefixes = [DEFAULT_PREFIX]) {
     return finalList;
 }
 
-async function isSenderAdmin(sock, groupJid, senderJid) {
-    if (!sock || typeof sock.groupMetadata !== 'function' || !senderJid) {
+function matchesParticipant(participant, targetCandidates, targetDigits) {
+    const pCandidates = [
+        participant?.id,
+        participant?.jid,
+        participant?.lid,
+        participant?.phoneNumber
+    ]
+        .map(normalizeJid)
+        .filter(Boolean);
+
+    if (pCandidates.some((c) => targetCandidates.has(c))) {
         return true;
     }
-    try {
-        const metadata = await sock.groupMetadata(groupJid);
-        const participants = Array.isArray(metadata?.participants) ? metadata.participants : [];
-        const match = participants.find((p) => {
-            const pId = normalizeJid(p?.id || '');
-            const pLid = normalizeJid(p?.lid || p?.jid || '');
-            return pId === senderJid || pLid === senderJid;
-        });
-        if (!match) return false;
-        return match.admin === 'admin' || match.admin === 'superadmin';
-    } catch {
-        return true;
+
+    const pDigits = pCandidates.map(extractDigits).filter((d) => d.length >= 6);
+    return pDigits.some((d) => targetDigits.has(d));
+}
+
+async function checkGroupAdmins(sock, m, groupJid, senderJid) {
+    if (!sock || typeof sock.groupMetadata !== 'function') {
+        return { isUserAdmin: Boolean(m?.key?.fromMe), isBotAdmin: true };
     }
+
+    const metadata = await sock.groupMetadata(groupJid);
+    const participants = Array.isArray(metadata?.participants) ? metadata.participants : [];
+    const admins = participants.filter(
+        (p) => p?.admin === 'admin' || p?.admin === 'superadmin'
+    );
+
+    const userCandidates = new Set(
+        [
+            senderJid,
+            m?.key?.participant,
+            m?.key?.participantPn,
+            m?.participant
+        ]
+            .map(normalizeJid)
+            .filter(Boolean)
+    );
+    const userDigits = new Set(
+        Array.from(userCandidates)
+            .map(extractDigits)
+            .filter((d) => d.length >= 6)
+    );
+
+    const isUserAdmin =
+        Boolean(m?.key?.fromMe) ||
+        admins.some((p) => matchesParticipant(p, userCandidates, userDigits));
+
+    const botCandidates = new Set(
+        [
+            sock?.user?.id,
+            sock?.user?.lid
+        ]
+            .map(normalizeJid)
+            .filter(Boolean)
+    );
+    const botDigits = new Set(
+        Array.from(botCandidates)
+            .map(extractDigits)
+            .filter((d) => d.length >= 6)
+    );
+
+    const isBotAdmin = admins.some((p) =>
+        matchesParticipant(p, botCandidates, botDigits)
+    );
+
+    return { isUserAdmin, isBotAdmin };
 }
 
 function extractPrefixTokens(rawItems = []) {
@@ -184,7 +241,13 @@ module.exports = {
 
     async execute(sock, m, args = []) {
         const jid = normalizeJid(m?.key?.remoteJid || m?.chat || '');
-        const sender = normalizeJid(getMessageSenderJid(m, sock));
+        const sender = normalizeJid(
+            getMessageSenderJid(m, sock) ||
+            m?.key?.participant ||
+            m?.key?.participantPn ||
+            m?.participant ||
+            ''
+        );
         const usedCmd = getUsedCommand(m, 'gprefix');
         const argList = Array.isArray(args)
             ? args.map((a) => String(a || '').trim()).filter(Boolean)
@@ -224,13 +287,24 @@ module.exports = {
             );
         }
 
-        const allowed = await isSenderAdmin(sock, jid, sender);
-        if (!allowed) {
+        const { isUserAdmin, isBotAdmin } = await checkGroupAdmins(sock, m, jid, sender);
+
+        if (!isUserAdmin) {
             return await sendYuki(
                 [
                     '˚₊· 🌸 *Yuki • Prefijos del Grupo*',
                     '────────────────────',
                     '✦ Solo los administradores del grupo pueden cambiar los prefijos 🌸'
+                ].join('\n')
+            );
+        }
+
+        if (!isBotAdmin) {
+            return await sendYuki(
+                [
+                    '˚₊· 🌸 *Yuki • Prefijos del Grupo*',
+                    '────────────────────',
+                    '✦ Necesito ser administradora del grupo para aplicar este ajuste 🌸'
                 ].join('\n')
             );
         }
