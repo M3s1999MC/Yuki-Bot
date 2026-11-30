@@ -82,7 +82,7 @@ Reglas estrictas de formato y estilo:
 - No digas que eres una inteligencia artificial, ni hables de prompts, modelos o reglas.
 
 Ejemplos de cómo responder corto, decorado y natural:
-- "✧ ¡Hola @usuario! Eso sonó súper random pero me dio risa jaja 😅 ¿Y luego qué pasó? ✨"
+- "✧ Ay @usuario, eso sonó súper random pero me dio risa jaja 😅 ¿Y luego qué pasó? ✨"
 - "🌷 🤍 @usuario, si hoy estás pesado o cansado, tómate un respiro que aquí estamos."
 - "˚₊· Yo ya me habría distraído a la mitad, la verdad 🤔✨"
 - "✧ Ay @usuario, gracias pero nooo, yo no ando en plan de pareja ni nada de eso 😅✨ mejor seguimos cotorreando por aquí 💫"
@@ -308,7 +308,6 @@ function formatUserMentions(text, senderInfo, chatId, m) {
     const senderNum = normalizeJid(senderInfo?.jid || '').replace(/@.+$/, '').replace(/\D/g, '');
     const senderHandle = cleanDisplayHandle(senderInfo?.displayName || '', senderInfo?.jid || '');
 
-    // 1. Convierte "@numero@s.whatsapp.net" o "@numero@lid" -> "@handle"
     output = output.replace(/@(\d{5,20})@(?:s\.whatsapp\.net|lid|g\.us)/gi, (_, num) => {
         const found = usersByNumber.get(num);
         const jid = found?.jid || `${num}@s.whatsapp.net`;
@@ -316,7 +315,6 @@ function formatUserMentions(text, senderInfo, chatId, m) {
         return `@${found?.handle || num}`;
     });
 
-    // 2. Convierte "@numero" suelto -> "@handle" si conocemos su nombre
     output = output.replace(/(^|[\s([{"'¿¡])@(\d{5,20})\b/g, (_, prefix, num) => {
         const found = usersByNumber.get(num);
         const jid = found?.jid || `${num}@s.whatsapp.net`;
@@ -324,13 +322,11 @@ function formatUserMentions(text, senderInfo, chatId, m) {
         return `${prefix}@${found?.handle || num}`;
     });
 
-    // 3. Reemplaza "@user" o "@usuario" por "@handle" exacto del remitente actual
     output = output.replace(/(^|[\s([{"'¿¡])@(?:user|usuario)\b/gi, (_, prefix) => {
         if (senderInfo?.jid) mentions.add(senderInfo.jid);
         return `${prefix}@${senderHandle || senderNum || 'usuario'}`;
     });
 
-    // 4. Si aparece "@handle" de algún usuario conocido, registra su JID en `mentions`
     for (const [, found] of usersByHandle.entries()) {
         if (!found?.jid || !found?.handle) continue;
         const escapedHandle = found.handle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -452,7 +448,6 @@ async function setTypingState(sock, chatId, isTyping) {
     }
 }
 
-// Solo responde si dicen "Yuki"
 function mentionsYuki(text = '') {
     return /\byuki\b/i.test(String(text || ''));
 }
@@ -520,4 +515,14 @@ async function transcribeAudioIfPossible(sock, m) {
         const apiKey = process.env.GEMINI_API_KEY;
         const model = await resolveGeminiModel(apiKey);
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-        const mimeType = audioMsg.mimetype
+        const mimeType = audioMsg.mimetype || 'audio/ogg';
+
+        const res = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                contents: [
+                    {
+                        role: 'user',
+                        parts: [
+                            { text: 'Transcribe fiel
