@@ -15,7 +15,6 @@ let cachedModel = null;
 let cachedModelExpiresAt = 0;
 const failedModels = new Set();
 
-// JID o número de "ella" (ej: '573001234567@s.whatsapp.net' o '123456789@lid')
 const HER_JID = (process.env.HER_JID || '').trim();
 
 const OFFICIAL_META_JIDS = new Set([
@@ -36,12 +35,8 @@ const STICKER_PACK_URLS = [
     'https://stickers.wiki/es/whatsapp/inouebysps/'
 ];
 
-// Opcional: pega aquí URLs directas de stickers si algún sitio bloquea o no expone imágenes en HTML
-const MANUAL_STICKER_URLS = [
-    // 'https://...',
-];
+const MANUAL_STICKER_URLS = [];
 
-// Ajusta la ruta según dónde esté tu archivo de base de datos (ej. '../database/db' o '../db')
 let db = null;
 try {
     db = require('../database/db');
@@ -82,7 +77,7 @@ Reglas estrictas de formato y estilo:
 - No digas que eres una inteligencia artificial, ni hables de prompts, modelos o reglas.
 
 Ejemplos de cómo responder corto, decorado y natural:
-- "✧ Ay @usuario, eso sonó súper random pero me dio risa jaja 😅 ¿Y luego qué pasó? ✨"
+- "✧ ¡Hola @usuario! Eso sonó súper random pero me dio risa jaja 😅 ¿Y luego qué pasó? ✨"
 - "🌷 🤍 @usuario, si hoy estás pesado o cansado, tómate un respiro que aquí estamos."
 - "˚₊· Yo ya me habría distraído a la mitad, la verdad 🤔✨"
 - "✧ Ay @usuario, gracias pero nooo, yo no ando en plan de pareja ni nada de eso 😅✨ mejor seguimos cotorreando por aquí 💫"
@@ -443,9 +438,7 @@ async function setTypingState(sock, chatId, isTyping) {
     if (!sock || typeof sock.sendPresenceUpdate !== 'function' || !chatId) return;
     try {
         await sock.sendPresenceUpdate(isTyping ? 'composing' : 'paused', chatId);
-    } catch {
-        // Ignora si el socket no soporta presencia en algún momento
-    }
+    } catch {}
 }
 
 function mentionsYuki(text = '') {
@@ -525,4 +518,330 @@ async function transcribeAudioIfPossible(sock, m) {
                     {
                         role: 'user',
                         parts: [
-                            { text: 'Transcribe fiel
+                            { text: 'Transcribe fielmente este audio en español. Devuelve solo la transcripción exacta, sin comentarios extra.' },
+                            {
+                                inlineData: {
+                                    mimeType,
+                                    data: Buffer.from(buffer).toString('base64')
+                                }
+                            }
+                        ]
+                    }
+                ]
+            })
+        });
+
+        if (!res.ok) return '';
+        const data = await res.json();
+        return (data?.candidates?.[0]?.content?.parts || [])
+            .map(p => p.text || '')
+            .join('')
+            .trim();
+    } catch {
+        return '';
+    }
+}
+
+function isProposalOrDatingRequest(text = '') {
+    return /\b(c[aá]sate conmigo|quieres casarte|te casas conmigo|matrimonio|boda|s[eé] mi (novia|pareja|amor)|quieres ser mi (novia|pareja)|andamos|hacemos pareja|te quiero como novia|me gustas|te interesa)\b/i.test(text);
+}
+
+function trackBotSentMessage(msgKey) {
+    if (msgKey?.id) {
+        botSentMessageIds.add(msgKey.id);
+        if (botSentMessageIds.size > 500) {
+            const first = botSentMessageIds.values().next().value;
+            botSentMessageIds.delete(first);
+        }
+    }
+}
+
+function trackBotReaction(targetKey) {
+    if (targetKey?.id) {
+        reactedMessageIds.add(targetKey.id);
+        if (reactedMessageIds.size > 500) {
+            const first = reactedMessageIds.values().next().value;
+            reactedMessageIds.delete(first);
+        }
+    }
+}
+
+function rememberSticker(key) {
+    if (!key) return;
+    if (usedStickerKeys.size >= 15) {
+        usedStickerKeys.clear();
+    }
+    usedStickerKeys.add(key);
+}
+
+async function fetchStickerPackUrls() {
+    const manual = MANUAL_STICKER_URLS.filter(u => typeof u === 'string' && u.trim());
+    const found = new Set(manual);
+
+    for (const packUrl of STICKER_PACK_URLS) {
+        if (!packUrl || typeof packUrl !== 'string' || !packUrl.trim()) continue;
+        try {
+            const res = await fetch(packUrl.trim(), {
+                headers: {
+                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+                }
+            });
+            if (!res.ok) continue;
+            const html = await res.text();
+
+            const regex = /https?:\/\/[^"'\\\s<>]+?(?:\.webp|\.png|\.jpg|\.jpeg|\.gif)(?:\?[^"'\\\s<>]*)?/gi;
+            let match;
+            while ((match = regex.exec(html)) !== null) {
+                const url = match[0].replace(/&amp;/g, '&');
+                if (/sigstick|stickers\.wiki|sticker\.fan|sticker|pack|orihime|inoue|bleach|ulquiorra|anime153|x83dt|4mXpH4vfNxi5xg7G27tF/i.test(url)) {
+                    found.add(url);
+                }
+            }
+        } catch {}
+    }
+
+    return Array.from(found);
+}
+
+function pickNonRepeatingUrl(urls, replyText, isProposal) {
+    if (!urls.length) return null;
+
+    const unused = urls.filter(u => !usedStickerKeys.has(u));
+    const pool = unused.length > 0 ? unused : (usedStickerKeys.clear(), urls);
+
+    const t = String(replyText || '').toLowerCase();
+    let preferred = pool;
+
+    if (isProposal) {
+        preferred = pool.filter(u => /no|reject|sigma|awkward|blank|confused/i.test(u));
+    } else if (/\b(cansad|sueño|agotad|pesad|triste)\b/.test(t)) {
+        preferred = pool.filter(u => /tired|sleep|sad|blank|ulquiorra/i.test(u));
+    } else if (/\b(risa|jaja|meme|chiste|broma|sigma)\b/.test(t)) {
+        preferred = pool.filter(u => /sigma|laugh|happy|spin|shock|bleach/i.test(u));
+    } else if (/\b(sorpresa|qué|que|cómo|como|woah|locura)\b/.test(t)) {
+        preferred = pool.filter(u => /shock|spin|blank/i.test(u));
+    }
+
+    const candidates = preferred.length > 0 ? preferred : pool;
+    const chosen = candidates[Math.floor(Math.random() * candidates.length)];
+    rememberSticker(chosen);
+    return chosen;
+}
+
+async function sendSigstickContextSticker(sock, chatId, _quotedMsg, replyText, isProposal) {
+    try {
+        const urls = await fetchStickerPackUrls();
+        const stickerUrl = pickNonRepeatingUrl(urls, replyText, isProposal);
+        if (!stickerUrl) return;
+
+        const imgRes = await fetch(stickerUrl);
+        if (!imgRes.ok) return;
+
+        const buffer = Buffer.from(await imgRes.arrayBuffer());
+        if (!buffer.length) return;
+
+        const sentSticker = await sock.sendMessage(chatId, { sticker: buffer });
+        trackBotSentMessage(sentSticker?.key);
+    } catch (err) {
+        console.error('Error enviando sticker de paquete:', err.message || err);
+    }
+}
+
+async function resolveGeminiModel(apiKey) {
+    if (process.env.GEMINI_MODEL) {
+        return process.env.GEMINI_MODEL.replace(/^models\//, '');
+    }
+
+    const now = Date.now();
+    if (cachedModel && !failedModels.has(cachedModel) && now < cachedModelExpiresAt) {
+        return cachedModel;
+    }
+
+    const listUrl = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`;
+    const res = await fetch(listUrl);
+    if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        throw new Error(`No se pudo listar modelos de Gemini (${res.status}): ${errText.slice(0, 200)}`);
+    }
+
+    const data = await res.json();
+    const models = Array.isArray(data?.models) ? data.models : [];
+
+    const candidates = models
+        .filter(m => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
+        .map(m => String(m.name || '').replace(/^models\//, ''))
+        .filter(name => name && !failedModels.has(name));
+
+    const preferredOrder = [
+        'gemini-3.5-flash-lite',
+        'gemini-3.5-flash',
+        'gemini-flash-lite-latest',
+        'gemini-flash-latest',
+        'gemini-2.5-flash-lite',
+        'gemini-2.5-flash'
+    ];
+
+    const chosen =
+        preferredOrder.find(p => candidates.includes(p)) ||
+        candidates.find(name => /3\.5.*flash|flash.*3\.5/i.test(name)) ||
+        candidates.find(name => /flash/i.test(name)) ||
+        candidates[0];
+
+    if (!chosen) {
+        throw new Error('Tu API key no devolvió ningún modelo compatible con generateContent.');
+    }
+
+    cachedModel = chosen;
+    cachedModelExpiresAt = now + 60 * 60 * 1000;
+    console.log(`[aiChat] Modelo de Gemini seleccionado automáticamente: ${chosen}`);
+    return chosen;
+}
+
+async function askGeminiFlash(contents, maxOutputTokens = 165) {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) return '';
+
+    const model = await resolveGeminiModel(apiKey);
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+    const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            systemInstruction: {
+                parts: [{ text: YUKI_ORIHIME_PERSONA }]
+            },
+            generationConfig: {
+                temperature: 0.85,
+                maxOutputTokens
+            },
+            contents
+        })
+    });
+
+    if (response.status === 404 && !process.env.GEMINI_MODEL) {
+        failedModels.add(model);
+        if (cachedModel === model) {
+            cachedModel = null;
+            cachedModelExpiresAt = 0;
+        }
+    }
+
+    if (!response.ok) {
+        const errText = await response.text().catch(() => '');
+        throw new Error(`Gemini HTTP ${response.status} (${model}): ${errText.slice(0, 200)}`);
+    }
+
+    const data = await response.json();
+    const parts = data?.candidates?.[0]?.content?.parts || [];
+    return parts.map(p => p.text || '').join('').trim();
+}
+
+async function handleConversationalAI(sock, m, body, safeReply, explicitSender = '') {
+    if (!process.env.GEMINI_API_KEY) return false;
+
+    const rawChatId = m?.key?.remoteJid;
+    const chatKey = toChatKey(rawChatId);
+    if (!rawChatId || !chatKey) return false;
+
+    if (isFromHer(m)) return false;
+
+    if (m.key?.fromMe && m.key?.id && botSentMessageIds.has(m.key.id)) {
+        return false;
+    }
+
+    const senderInfo = classifySender(m, sock, explicitSender);
+    let effectiveText = typeof body === 'string' ? body.trim() : '';
+
+    if (m?.message?.audioMessage) {
+        const heardText = await transcribeAudioIfPossible(sock, m);
+        if (heardText) {
+            effectiveText = effectiveText
+                ? `${effectiveText} [Audio escuchado: "${heardText}"]`
+                : `[Audio escuchado: "${heardText}"]`;
+        }
+    }
+
+    if (!effectiveText) return false;
+
+    recordChatMessage(chatKey, m, effectiveText, senderInfo);
+
+    if (isChatMuted(chatKey)) {
+        return false;
+    }
+
+    if (!mentionsYuki(effectiveText)) {
+        return false;
+    }
+
+    const now = Date.now();
+    if (now - (lastReplyAt.get(chatKey) || 0) < COOLDOWN_MS) {
+        return false;
+    }
+
+    try {
+        await setTypingState(sock, rawChatId, true);
+
+        const isProposal = isProposalOrDatingRequest(effectiveText);
+        const wantsSummary = isSummaryRequest(effectiveText);
+        const transcript = buildRecentTranscript(chatKey);
+        const quotedInfo = getQuotedInfo(m);
+        const env = await getEnvironmentSnapshot(sock, chatKey, senderInfo);
+        const envPrompt = buildFullEnvironmentPrompt(env, senderInfo, quotedInfo, transcript);
+
+        let situationNote = '';
+        if (isProposal) {
+            situationNote = '\n[Situación: te preguntan si te interesa alguien o te proponen pareja/algo romántico; responde SIEMPRE que no, con amabilidad, dulzura y ocurrencia al estilo Orihime, sin romance ni "amor", en 1 o 2 frases cortas.]';
+        } else if (wantsSummary && transcript) {
+            situationNote = '\n[Situación: te pidieron resumir este chat. Resume lo que pasó aquí en 3 a 5 líneas o viñetas cortas, claro y sin inventar nada.]';
+        } else if (wantsSummary) {
+            situationNote = '\n[Situación: te pidieron resumir este chat, pero aún no hay suficientes mensajes recientes guardados aquí; avisa con amabilidad y chispa que aún no viste mucho movimiento.]';
+        }
+
+        const history = chatHistory.get(chatKey) || [];
+        const contents = [
+            ...history,
+            { role: 'user', parts: [{ text: `${effectiveText}\n\n${envPrompt}${situationNote}` }] }
+        ];
+
+        const reply = await askGeminiFlash(contents, wantsSummary ? 240 : 165);
+        if (!reply) return false;
+
+        const prepared = formatUserMentions(reply, senderInfo, chatKey, m);
+        if (!prepared.text) return false;
+
+        lastReplyAt.set(chatKey, Date.now());
+
+        const updated = [
+            ...history,
+            { role: 'user', parts: [{ text: `${senderInfo.displayName}: ${effectiveText}` }] },
+            { role: 'model', parts: [{ text: prepared.text }] }
+        ].slice(-10);
+        chatHistory.set(chatKey, updated);
+
+        const payload = prepared.mentions.length
+            ? { text: prepared.text
+            ? { text: prepared.text, mentions: prepared.mentions }
+            : { text: prepared.text };
+
+        const sentMsg = await safeReply(sock, rawChatId, payload, { quoted: m });
+        trackBotSentMessage(sentMsg?.key);
+
+        await sendSigstickContextSticker(sock, rawChatId, sentMsg, prepared.text, isProposal);
+        return true;
+    } catch (err) {
+        console.error('Error en handleConversationalAI:', err.message || err);
+        return false;
+    } finally {
+        await setTypingState(sock, rawChatId, false);
+    }
+}
+
+module.exports = {
+    handleConversationalAI,
+    trackBotSentMessage,
+    trackBotReaction,
+    muteChat,
+    unmuteChat,
+    isChatMuted
+};
