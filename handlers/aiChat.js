@@ -15,6 +15,7 @@ let cachedModel = null;
 let cachedModelExpiresAt = 0;
 const failedModels = new Set();
 
+// JID o número de "ella" (ej: '573001234567@s.whatsapp.net' o '123456789@lid')
 const HER_JID = (process.env.HER_JID || '').trim();
 
 const OFFICIAL_META_JIDS = new Set([
@@ -35,8 +36,12 @@ const STICKER_PACK_URLS = [
     'https://stickers.wiki/es/whatsapp/inouebysps/'
 ];
 
-const MANUAL_STICKER_URLS = [];
+// Opcional: pega aquí URLs directas de stickers si algún sitio bloquea o no expone imágenes en HTML
+const MANUAL_STICKER_URLS = [
+    // 'https://...',
+];
 
+// Ajusta la ruta según dónde esté tu archivo de base de datos (ej. '../database/db' o '../db')
 let db = null;
 try {
     db = require('../database/db');
@@ -118,6 +123,23 @@ function getQuotedInfo(m) {
     ).trim();
     const quotedStanzaId = ctx.stanzaId || '';
     return { quotedParticipant, quotedText, quotedStanzaId };
+}
+
+function isReplyingToYuki(m, sock, quotedInfo) {
+    if (!quotedInfo) return false;
+    if (quotedInfo.quotedStanzaId && botSentMessageIds.has(quotedInfo.quotedStanzaId)) {
+        return true;
+    }
+
+    const botJid = normalizeJid(sock?.user?.id || '');
+    const botLid = normalizeJid(sock?.user?.lid || '');
+    const qParticipant = normalizeJid(quotedInfo.quotedParticipant || '');
+
+    if (qParticipant && ((botJid && qParticipant === botJid) || (botLid && qParticipant === botLid))) {
+        return true;
+    }
+
+    return false;
 }
 
 function cleanDisplayHandle(name = '', fallbackJid = '') {
@@ -332,6 +354,12 @@ function formatUserMentions(text, senderInfo, chatId, m) {
         }
     }
 
+    if (mentions.size === 0 && senderInfo?.jid && senderInfo.isRealUser) {
+        const activeHandle = senderHandle || senderNum || 'usuario';
+        output = `${output.trim()} @${activeHandle}`.trim();
+        mentions.add(senderInfo.jid);
+    }
+
     return {
         text: output.trim(),
         mentions: Array.from(mentions)
@@ -438,7 +466,9 @@ async function setTypingState(sock, chatId, isTyping) {
     if (!sock || typeof sock.sendPresenceUpdate !== 'function' || !chatId) return;
     try {
         await sock.sendPresenceUpdate(isTyping ? 'composing' : 'paused', chatId);
-    } catch {}
+    } catch {
+        // Ignora si el socket no soporta presencia en algún momento
+    }
 }
 
 function mentionsYuki(text = '') {
@@ -597,7 +627,9 @@ async function fetchStickerPackUrls() {
                     found.add(url);
                 }
             }
-        } catch {}
+        } catch {
+            // Si falla un paquete puntual, continúa con los demás
+        }
     }
 
     return Array.from(found);
@@ -640,7 +672,10 @@ async function sendSigstickContextSticker(sock, chatId, _quotedMsg, replyText, i
         const buffer = Buffer.from(await imgRes.arrayBuffer());
         if (!buffer.length) return;
 
-        const sentSticker = await sock.sendMessage(chatId, { sticker: buffer });
+        const sentSticker = await sock.sendMessage(
+            chatId,
+            { sticker: buffer }
+        );
         trackBotSentMessage(sentSticker?.key);
     } catch (err) {
         console.error('Error enviando sticker de paquete:', err.message || err);
@@ -770,7 +805,11 @@ async function handleConversationalAI(sock, m, body, safeReply, explicitSender =
         return false;
     }
 
-    if (!mentionsYuki(effectiveText)) {
+    const quotedInfo = getQuotedInfo(m);
+    const calledYuki = mentionsYuki(effectiveText);
+    const repliedToYuki = isReplyingToYuki(m, sock, quotedInfo);
+
+    if (!calledYuki && !repliedToYuki) {
         return false;
     }
 
@@ -785,7 +824,6 @@ async function handleConversationalAI(sock, m, body, safeReply, explicitSender =
         const isProposal = isProposalOrDatingRequest(effectiveText);
         const wantsSummary = isSummaryRequest(effectiveText);
         const transcript = buildRecentTranscript(chatKey);
-        const quotedInfo = getQuotedInfo(m);
         const env = await getEnvironmentSnapshot(sock, chatKey, senderInfo);
         const envPrompt = buildFullEnvironmentPrompt(env, senderInfo, quotedInfo, transcript);
 
@@ -820,7 +858,6 @@ async function handleConversationalAI(sock, m, body, safeReply, explicitSender =
         chatHistory.set(chatKey, updated);
 
         const payload = prepared.mentions.length
-            ? { text: prepared.text
             ? { text: prepared.text, mentions: prepared.mentions }
             : { text: prepared.text };
 
