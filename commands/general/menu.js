@@ -50,15 +50,12 @@ function getSystemPanel(sock) {
     const api = process.env.ALYACORE_API_URL || 'https://api.alyacore.xyz';
 
     return [
-        '🌸 ⋆｡˚ ⋆ YUKI • PANEL DEL SISTEMA ⋆｡˚ ⋆ 🌸',
-        '✦ Estudio : InKra Studios',
-        `✦ Modo    : ${mode}`,
-        `✦ Versión : ${version}`,
-        `✦ Entorno : ${system}`,
-        `✦ Hora    : ${dayPart} | ${timePart}`,
-        `✦ Usuarios: ${users}`,
-        `✦ API     : ${api}`,
-        '──────────────────────────────'
+        `✿ Modo    : ${mode}`,
+        `✿ Versión : ${version}`,
+        `✿ Entorno : ${system}`,
+        `✿ Hora    : ${dayPart} | ${timePart}`,
+        `✿ Usuarios: ${users}`,
+        `✿ API     : ${api}`
     ].join('\n');
 }
 
@@ -88,13 +85,12 @@ comandos. Si te pierdes, dime y yo te ayudo,
 ✿ Mi casita: Yuki
 ✿ Comandos: 342
 ✿ Patrocinamos con amor a: Duvalin 🌸
+${systemPanel}
 
 🍡 Mi canal oficial:
 https://whatsapp.com/channel/0029Vb9AOpk9WtC12RHEEj0Y
 🍡 Canal que patrocinamos con amor:
 https://whatsapp.com/channel/0029Vb92LdaCnA7rdqUbdw38
-
-${systemPanel}
 
 ━━━━━━━━━━ 🌸 ━━━━━━━━━━\n`;
 
