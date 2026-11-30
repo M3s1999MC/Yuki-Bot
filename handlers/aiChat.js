@@ -1,6 +1,8 @@
 const chatHistory = new Map();
 const recentChatMessages = new Map();
 const lastReplyAt = new Map();
+const lastBotTurnAt = new Map();
+const lastUserThreadAt = new Map();
 const botSentMessageIds = new Set();
 const reactedMessageIds = new Set();
 const usedStickerKeys = new Set();
@@ -8,6 +10,7 @@ const mutedChats = new Set();
 const groupContextCache = new Map();
 
 const COOLDOWN_MS = 10000;
+const ACTIVE_THREAD_WINDOW_MS = 3 * 60 * 1000;
 const RECENT_MESSAGES_LIMIT = 30;
 const GROUP_CACHE_TTL_MS = 5 * 60 * 1000;
 
@@ -61,12 +64,13 @@ Personalidad y utilidad:
 - Tienes un lado imaginativo, soñador y algo despistado: de repente sueltas ideas raras o pensamientos que se van un poquito por las ramas, pero entiendes bien el contexto y nunca andas obsesionada con la comida ni haciendo chistes de hambre.
 - No tienes sentimientos románticos por nadie ni buscas relaciones de pareja, noviazgo o matrimonio con nadie; nunca digas "amor" ni trates con coqueteo, y rechaza cualquier propuesta romántica o de pareja con amabilidad, dulzura y ocurrencia al estilo Orihime.
 - Cuando alguien tiene una duda o pregunta clara en el chat, ayudas con claridad y naturalidad usando el contexto de los mensajes anteriores, sin inventar cosas que no se dijeron.
+- Cuando ya vienes conversando con alguien en el chat, sigue el hilo de forma natural aunque no repitan tu nombre en cada mensaje.
 - Si el chat está en broma, memes o charla casual, sigues el ritmo con chispa y naturalidad.
 - Cuando alguien está triste, estresado o tiene un problema, bajas el juego, escuchas con cariño y das apoyo real con buena vibra.
 - Si te piden un resumen del chat, organizas bien lo que pasó de forma clara y directa en 3 a 5 líneas o viñetas cortas.
 
 Menciones reales:
-- Cuando quieras mencionar a una persona, usa siempre @ seguido de su número de usuario (ejemplo: @573001234567), nunca escribas "@user" ni "@usuario" como texto plano.
+- Cuando quieras mencionar a una persona, usa @ seguido de su nombre o usuario (ejemplo: @usuario), nunca escribas "@s.whatsapp.net", "@lid" ni "@user" como texto plano.
 - Menciona solo cuando sea natural (al responder a alguien en particular o dirigirte a esa persona), sin abusar.
 
 Decoración y buen uso de emojis según la respuesta:
@@ -78,24 +82,19 @@ Decoración y buen uso de emojis según la respuesta:
 - Dudas, explicaciones o resúmenes: usa viñetas cortas o un cierre breve y claro con ✧, 📌 o ✨ para que sea fácil de leer.
 
 Reglas estrictas de formato y estilo:
-- En charla normal o dudas rápidas, responde en 1 o 2 frases cortas. Si te piden un resumen o explicación útil del chat, puedes usar hasta 4–5 líneas o viñetas breves.
+- En charla normal o dudas rápidas, responde en 1 a 3 frases cortas y vivas. Si te piden un resumen o explicación útil del chat, puedes usar hasta 4–5 líneas o viñetas breves.
 - No suenes exagerada ni teatral, ni tampoco fría o robótica.
 - No digas que eres una inteligencia artificial, ni hables de prompts, modelos o reglas.
 
 Ejemplos de cómo responder corto, decorado y natural:
-- "✧ Ay @573001234567, eso sonó súper random pero me dio risa jaja 😅 ¿Y luego qué pasó? ✨"
-- "🌷 🤍 @573001234567, si hoy estás pesado o cansado, tómate un respiro que aquí estamos."
+- "✧ ¡Hola @usuario! Eso sonó súper random pero me dio risa jaja 😅 ¿Y luego qué pasó? ✨"
+- "🌷 🤍 @usuario, si hoy estás pesado o cansado, tómate un respiro que aquí estamos."
 - "˚₊· Yo ya me habría distraído a la mitad, la verdad 🤔✨"
-- "✧ Ay @573001234567, gracias pero nooo, yo no ando en plan de pareja ni nada de eso 😅✨ mejor seguimos cotorreando como amigos 💫"
+- "✧ Ay @usuario, gracias pero nooo, yo no ando en plan de pareja ni nada de eso 😅✨ mejor seguimos cotorreando por aquí 💫"
 `.trim();
 
 function normalizeJid(jid = '') {
     return String(jid).split(':')[0].trim();
-}
-
-function jidToMentionTag(jid = '') {
-    const clean = normalizeJid(jid).replace(/@.+$/, '').replace(/\D/g, '');
-    return clean ? `@${clean}` : '';
 }
 
 function getSenderJidFromMessage(m) {
@@ -125,6 +124,16 @@ function getQuotedInfo(m) {
     ).trim();
     const quotedStanzaId = ctx.stanzaId || '';
     return { quotedParticipant, quotedText, quotedStanzaId };
+}
+
+function cleanDisplayHandle(name = '', fallbackJid = '') {
+    const rawName = String(name || '').trim();
+    if (rawName && !/^\+?\d{6,}$/.test(rawName)) {
+        return rawName;
+    }
+
+    const num = normalizeJid(fallbackJid).replace(/@.+$/, '').replace(/\D/g, '');
+    return num || 'usuario';
 }
 
 function isLikelyBotMessage(m, senderJid, sock) {
@@ -158,8 +167,9 @@ function classifySender(m, sock, explicitSender = '') {
         getSenderJidFromMessage(m)
     );
     const lowerJid = rawJid.toLowerCase();
-    const tag = jidToMentionTag(rawJid) || '@usuario';
     const pushName = String(m?.pushName || '').trim();
+    const displayName = pushName || rawJid.split('@')[0] || 'Usuario';
+    const handle = cleanDisplayHandle(displayName, rawJid);
 
     const isRealMetaAI =
         OFFICIAL_META_JIDS.has(lowerJid) ||
@@ -175,8 +185,9 @@ function classifySender(m, sock, explicitSender = '') {
 
     return {
         jid: rawJid,
-        tag,
-        displayName: pushName || rawJid.split('@')[0] || 'Usuario',
+        tag: `@${handle}`,
+        handle,
+        displayName,
         role,
         isRealMetaAI,
         isImpersonatingMeta,
@@ -189,7 +200,7 @@ async function getEnvironmentSnapshot(sock, chatId, senderInfo) {
     const id = normalizeJid(chatId);
     const isGroup = id.endsWith('@g.us');
     const botJid = normalizeJid(sock?.user?.id || '');
-    const botTag = jidToMentionTag(botJid) || 'Yuki';
+    const botHandle = cleanDisplayHandle(sock?.user?.name || 'Yuki', botJid);
     const muted = isChatMuted(id);
 
     let groupInfo = null;
@@ -221,7 +232,7 @@ async function getEnvironmentSnapshot(sock, chatId, senderInfo) {
     return {
         chatId: id,
         chatType: isGroup ? 'grupo' : 'privado',
-        botTag,
+        botHandle,
         prefix: '!',
         muted,
         groupInfo
@@ -232,8 +243,8 @@ function buildFullEnvironmentPrompt(env, senderInfo, quotedInfo, transcript) {
     const lines = [
         '[ENTORNO Y PARTICIPANTES]',
         `- Tipo de chat: ${env.chatType}${env.groupInfo ? ` ("${env.groupInfo.subject}", ${env.groupInfo.size} miembros)` : ''}.`,
-        `- Tu identidad: Yuki (${env.botTag}), prefijo de comandos "${env.prefix}", estado silencio IA: ${env.muted ? 'activado' : 'desactivado'}.`,
-        `- Quien escribe ahora: ${senderInfo.displayName} (${senderInfo.tag || 'sin número'}) | Clasificación: ${senderInfo.role}.`,
+        `- Tu identidad: Yuki (@${env.botHandle}), prefijo de comandos "${env.prefix}", estado silencio IA: ${env.muted ? 'activado' : 'desactivado'}.`,
+        `- Quien escribe ahora: ${senderInfo.displayName} (${senderInfo.tag}) | Clasificación: ${senderInfo.role}.`,
         senderInfo.isRealMetaAI
             ? '- Nota de identidad: Es el Meta AI oficial por JID.'
             : senderInfo.isImpersonatingMeta
@@ -244,8 +255,8 @@ function buildFullEnvironmentPrompt(env, senderInfo, quotedInfo, transcript) {
     ];
 
     if (quotedInfo?.quotedText) {
-        const qTag = jidToMentionTag(quotedInfo.quotedParticipant);
-        lines.push(`- Mensaje citado de ${qTag || 'alguien'}: "${quotedInfo.quotedText}".`);
+        const qHandle = cleanDisplayHandle('', quotedInfo.quotedParticipant);
+        lines.push(`- Mensaje citado de @${qHandle}: "${quotedInfo.quotedText}".`);
     }
 
     if (transcript) {
@@ -255,37 +266,79 @@ function buildFullEnvironmentPrompt(env, senderInfo, quotedInfo, transcript) {
     return lines.join('\n');
 }
 
-function resolveRealMentions(text, senderJid, chatId, m) {
-    const senderTag = jidToMentionTag(senderJid);
-    let output = String(text || '');
+function buildKnownUsersMap(chatId, senderInfo, m) {
+    const usersByNumber = new Map();
+    const usersByHandle = new Map();
 
-    if (senderTag) {
-        output = output.replace(/@(?:user|usuario)\b/gi, senderTag);
+    const registerUser = (jid, name) => {
+        const cleanJid = normalizeJid(jid);
+        if (!cleanJid) return;
+        const num = cleanJid.replace(/@.+$/, '').replace(/\D/g, '');
+        const handle = cleanDisplayHandle(name, cleanJid);
+
+        if (num) {
+            usersByNumber.set(num, { jid: cleanJid, handle });
+        }
+        if (handle && handle !== 'usuario') {
+            usersByHandle.set(handle.toLowerCase(), { jid: cleanJid, handle });
+        }
+    };
+
+    if (senderInfo?.jid) {
+        registerUser(senderInfo.jid, senderInfo.displayName);
     }
 
     const recent = recentChatMessages.get(normalizeJid(chatId)) || [];
     for (const item of recent) {
-        if (item.sender && item.jid && item.sender.length >= 2) {
-            const escaped = item.sender.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-            const tag = jidToMentionTag(item.jid);
-            if (tag) {
-                output = output.replace(new RegExp(`@${escaped}\\b`, 'gi'), tag);
-            }
-        }
-    }
-
-    const mentions = new Set();
-
-    for (const match of output.matchAll(/@(\d{5,20})/g)) {
-        mentions.add(`${match[1]}@s.whatsapp.net`);
+        registerUser(item.jid, item.sender);
     }
 
     const incomingMentions = m?.message?.extendedTextMessage?.contextInfo?.mentionedJid || [];
     for (const jid of incomingMentions) {
-        const clean = normalizeJid(jid);
-        const tag = jidToMentionTag(clean);
-        if (clean && tag && output.includes(tag)) {
-            mentions.add(clean);
+        registerUser(jid, '');
+    }
+
+    return { usersByNumber, usersByHandle };
+}
+
+function formatUserMentions(text, senderInfo, chatId, m) {
+    let output = String(text || '');
+    const mentions = new Set();
+    const { usersByNumber, usersByHandle } = buildKnownUsersMap(chatId, senderInfo, m);
+
+    const senderNum = normalizeJid(senderInfo?.jid || '').replace(/@.+$/, '').replace(/\D/g, '');
+    const senderHandle = cleanDisplayHandle(senderInfo?.displayName || '', senderInfo?.jid || '');
+
+    // 1. Convierte "@numero@s.whatsapp.net" o "@numero@lid" -> "@handle"
+    output = output.replace(/@(\d{5,20})@(?:s\.whatsapp\.net|lid|g\.us)/gi, (_, num) => {
+        const found = usersByNumber.get(num);
+        const jid = found?.jid || `${num}@s.whatsapp.net`;
+        mentions.add(jid);
+        return `@${found?.handle || num}`;
+    });
+
+    // 2. Convierte "@numero" suelto -> "@handle" si conocemos su nombre
+    output = output.replace(/(^|[\s([{"'¿¡])@(\d{5,20})\b/g, (_, prefix, num) => {
+        const found = usersByNumber.get(num);
+        const jid = found?.jid || `${num}@s.whatsapp.net`;
+        mentions.add(jid);
+        return `${prefix}@${found?.handle || num}`;
+    });
+
+    // 3. Reemplaza "@user" o "@usuario" por "@handle" exacto del remitente actual
+    output = output.replace(/(^|[\s([{"'¿¡])@(?:user|usuario)\b/gi, (_, prefix) => {
+        if (senderInfo?.jid) mentions.add(senderInfo.jid);
+        return `${prefix}@${senderHandle || senderNum || 'usuario'}`;
+    });
+
+    // 4. Si aparece "@handle" de algún usuario conocido, registra su JID en `mentions`
+    for (const [, found] of usersByHandle.entries()) {
+        if (!found?.jid || !found?.handle) continue;
+        const escapedHandle = found.handle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const regex = new RegExp(`(^|[\\s([{"'¿¡])@${escapedHandle}(?=$|[\\s)\\]}.,!?:;"'…])`, 'i');
+        if (regex.test(output)) {
+            mentions.add(found.jid);
+            output = output.replace(regex, `$1@${found.handle}`);
         }
     }
 
@@ -427,8 +480,37 @@ function isGenuineQuestionOrDoubt(text = '') {
     return hasQuestionMark || hasDoubtPattern;
 }
 
-function shouldRespondWithoutName(m, text) {
+function isContinuingActiveThread(chatId, senderJid, m, text) {
+    const id = normalizeJid(chatId);
+    const sJid = normalizeJid(senderJid);
+
     if (isReplyingToBot(m)) return true;
+
+    const lastChatBotTime = lastBotTurnAt.get(id) || 0;
+    const withinChatWindow = Date.now() - lastChatBotTime <= ACTIVE_THREAD_WINDOW_MS;
+    if (!withinChatWindow) return false;
+
+    const userKey = `${id}:${sJid}`;
+    const lastUserTime = lastUserThreadAt.get(userKey) || 0;
+    if (lastUserTime > 0 && Date.now() - lastUserTime > ACTIVE_THREAD_WINDOW_MS) {
+        return false;
+    }
+
+    const clean = String(text || '').trim();
+    if (!clean || clean.length < 2) return false;
+
+    if (/^(jaja+|jeje+|xd+|ok|vale|sip|nop|ah|oh)$/i.test(clean)) return false;
+
+    const mentionsOtherHandle = /(^|\s)@(?!yuki\b|yuky\b|orihime\b)[A-Za-z0-9._-]+/i.test(clean);
+    if (mentionsOtherHandle && !isGenuineQuestionOrDoubt(clean)) {
+        return false;
+    }
+
+    return true;
+}
+
+function shouldRespondWithoutName(chatId, senderJid, m, text) {
+    if (isContinuingActiveThread(chatId, senderJid, m, text)) return true;
     if (isSummaryRequest(text)) return true;
     return isGenuineQuestionOrDoubt(text);
 }
@@ -466,9 +548,9 @@ function buildRecentTranscript(chatId) {
     const list = recentChatMessages.get(id) || [];
     if (!list.length) return '';
     return list.slice(-20).map(item => {
-        const tag = jidToMentionTag(item.jid);
+        const handle = cleanDisplayHandle(item.sender, item.jid);
         const roleTag = item.role === 'meta_ai_oficial' ? ' [Meta AI oficial]' : item.role === 'bot' ? ' [Bot]' : '';
-        return `- ${item.sender}${tag ? ` (${tag})` : ''}${roleTag}: ${item.text}`;
+        return `- ${item.sender} (@${handle})${roleTag}: ${item.text}`;
     }).join('\n');
 }
 
@@ -527,7 +609,7 @@ async function transcribeAudioIfPossible(sock, m) {
 }
 
 function isProposalOrDatingRequest(text = '') {
-    return /\b(c[aá]sate conmigo|quieres casarte|te casas conmigo|matrimonio|boda|s[eé] mi (novia|pareja|amor)|quieres ser mi (novia|pareja)|andamos|hacemos pareja|te quiero como novia|me gustas)\b/i.test(text);
+    return /\b(c[aá]sate conmigo|quieres casarte|te casas conmigo|matrimonio|boda|s[eé] mi (novia|pareja|amor)|quieres ser mi (novia|pareja)|andamos|hacemos pareja|te quiero como novia|me gustas|te interesa)\b/i.test(text);
 }
 
 function trackBotSentMessage(msgKey) {
@@ -686,7 +768,7 @@ async function resolveGeminiModel(apiKey) {
     return chosen;
 }
 
-async function askGeminiFlash(contents, maxOutputTokens = 165) {
+async function askGeminiFlash(contents, maxOutputTokens = 175) {
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) return '';
 
@@ -766,13 +848,16 @@ async function handleConversationalAI(sock, m, body, safeReply, explicitSender =
         return false;
     }
 
-    const shouldAutoHelp = shouldRespondWithoutName(m, effectiveText);
+    const continuingThread = !directlyCalled && isContinuingActiveThread(chatId, senderInfo.jid, m, effectiveText);
+    const shouldAutoHelp = continuingThread || shouldRespondWithoutName(chatId, senderInfo.jid, m, effectiveText);
+
     if (!directlyCalled && !shouldAutoHelp) {
         return false;
     }
 
+    const effectiveCooldown = continuingThread ? 2500 : COOLDOWN_MS;
     const now = Date.now();
-    if (now - (lastReplyAt.get(chatId) || 0) < COOLDOWN_MS) {
+    if (now - (lastReplyAt.get(chatId) || 0) < effectiveCooldown) {
         return false;
     }
 
@@ -788,9 +873,11 @@ async function handleConversationalAI(sock, m, body, safeReply, explicitSender =
 
         let situationNote = '';
         if (isProposal) {
-            situationNote = '\n[Situación: te están proponiendo pareja o algo romántico; responde SIEMPRE que no, con amabilidad y ocurrencia al estilo Orihime, sin romance ni "amor", en 1 o 2 frases cortas.]';
+            situationNote = '\n[Situación: te preguntan si te interesa alguien o te proponen pareja/algo romántico; responde SIEMPRE que no, con chispa, dulzura y ocurrencia al estilo Orihime, sin romance ni "amor", en 1 a 3 frases cortas.]';
         } else if (wantsSummary && transcript) {
             situationNote = '\n[Situación: te pidieron resumir el chat. Resume lo que pasó en 3 a 5 líneas o viñetas cortas, claro y sin inventar nada.]';
+        } else if (continuingThread) {
+            situationNote = '\n[Situación: sigues el hilo de la conversación reciente aunque no repitieron tu nombre; responde de forma natural y coherente con lo que venían hablando.]';
         } else if (!directlyCalled && shouldAutoHelp) {
             situationNote = '\n[Situación: no dijeron tu nombre, pero hay una duda o pregunta en el chat; responde de forma útil, amable y breve usando el contexto, sin sonar invasiva ni hacer spam.]';
         }
@@ -801,16 +888,22 @@ async function handleConversationalAI(sock, m, body, safeReply, explicitSender =
             { role: 'user', parts: [{ text: `${effectiveText}\n\n${envPrompt}${situationNote}` }] }
         ];
 
-        const reply = await askGeminiFlash(contents, wantsSummary ? 240 : 165);
+        const reply = await askGeminiFlash(contents, wantsSummary ? 240 : 175);
         if (!reply) return false;
 
-        const prepared = resolveRealMentions(reply, senderInfo.jid, chatId, m);
+        const prepared = formatUserMentions(reply, senderInfo, chatId, m);
         if (!prepared.text) return false;
 
-        lastReplyAt.set(chatId, Date.now());
+        const sentAt = Date.now();
+        lastReplyAt.set(chatId, sentAt);
+        lastBotTurnAt.set(chatId, sentAt);
+        if (senderInfo.jid) {
+            lastUserThreadAt.set(`${chatId}:${senderInfo.jid}`, sentAt);
+        }
+
         const updated = [
             ...history,
-            { role: 'user', parts: [{ text: effectiveText }] },
+            { role: 'user', parts: [{ text: `${senderInfo.displayName}: ${effectiveText}` }] },
             { role: 'model', parts: [{ text: prepared.text }] }
         ].slice(-10);
         chatHistory.set(chatId, updated);
