@@ -29,7 +29,6 @@ const dataDir = process.env.YUKI_DATA_DIR
 
 let currentQr = null;
 let currentQrImage = null;
-let isSocketConnected = false;
 let activeSock = null;
 let lastPairingCode = null;
 let lastPairingPhone = null;
@@ -131,17 +130,6 @@ app.get('/health', (req, res) => {
     res.status(200).type('text/plain').send('ok');
 });
 
-app.get('/qr/status', (req, res) => {
-    if (!verifyQrBasicAuth(req, res)) return;
-    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
-    res.json({
-        connected: Boolean(isSocketConnected),
-        qrImage: currentQrImage,
-        pairingCode: lastPairingCode,
-        pairingPhone: lastPairingPhone
-    });
-});
-
 app.post('/qr/pair', async (req, res) => {
     if (!verifyQrBasicAuth(req, res)) return;
 
@@ -184,24 +172,13 @@ app.get('/qr', async (req, res) => {
 
     const qrSectionHtml = currentQrImage
         ? `
-            <div id="qrPlaceholder" style="display:none;"></div>
-            <div id="qrActive">
-                <p>Con el teléfono del número de Yuki, abre <strong>WhatsApp &gt; Dispositivos vinculados &gt; Vincular un dispositivo</strong> y escanea este código.</p>
-                <img id="qrImg" src="${currentQrImage}" alt="Código QR para vincular el número de Yuki con WhatsApp">
-                <p class="note">Este QR vincula el número de Yuki al bot; no es un QR de contacto ni debe escanearse desde otros números.</p>
-                <p class="note">WhatsApp puede hacer caducar el código; esta página consulta automáticamente si hay uno nuevo.</p>
-            </div>
+            <p>Con el teléfono del número de Yuki, abre <strong>WhatsApp &gt; Dispositivos vinculados &gt; Vincular un dispositivo</strong> y escanea este código.</p>
+            <img src="${currentQrImage}" alt="Código QR para vincular el número de Yuki con WhatsApp">
+            <p class="note">Este QR vincula el número de Yuki al bot; no es un QR de contacto ni debe escanearse desde otros números.</p>
+            <p class="note">WhatsApp puede hacer caducar el código. Si ocurre, recarga esta página para consultar el nuevo código solicitado por WhatsApp.</p>
         `
         : `
-            <div id="qrPlaceholder">
-                <p class="note">${isSocketConnected ? 'Yuki ya está conectada a WhatsApp.' : 'No hay un código QR activo en este momento. Puedes intentar vincular usando un <strong>código de 8 caracteres</strong> aquí abajo o revisar los logs del servidor.'}</p>
-            </div>
-            <div id="qrActive" style="display:none;">
-                <p>Con el teléfono del número de Yuki, abre <strong>WhatsApp &gt; Dispositivos vinculados &gt; Vincular un dispositivo</strong> y escanea este código.</p>
-                <img id="qrImg" src="" alt="Código QR para vincular el número de Yuki con WhatsApp">
-                <p class="note">Este QR vincula el número de Yuki al bot; no es un QR de contacto ni debe escanearse desde otros números.</p>
-                <p class="note">WhatsApp puede hacer caducar el código; esta página consulta automáticamente si hay uno nuevo.</p>
-            </div>
+            <p class="note">No hay un código QR activo en este momento. Puedes intentar vincular usando un <strong>código de 8 caracteres</strong> aquí abajo o revisar los logs del servidor.</p>
         `;
 
     const initialCodeHtml = lastPairingCode
@@ -216,7 +193,7 @@ app.get('/qr', async (req, res) => {
 <title>Vincular el número de Yuki</title>
 <style>
 body{font-family:system-ui,sans-serif;text-align:center;margin:2rem auto;padding:0 1rem;max-width:30rem;line-height:1.45}
-img{width:min(100%,360px);height:auto;border-radius:8px;margin:0.75rem auto;display:block}
+img{width:min(100%,360px);height:auto;border-radius:8px}
 .note{color:#555;font-size:0.92rem}
 .box{margin-top:2rem;padding-top:1.5rem;border-top:1px solid #ddd}
 .row{display:flex;gap:0.5rem;justify-content:center;flex-wrap:wrap;margin-top:0.75rem}
@@ -248,9 +225,6 @@ const phoneInput = document.getElementById('phoneInput');
 const pairBtn = document.getElementById('pairBtn');
 const pairError = document.getElementById('pairError');
 const pairResult = document.getElementById('pairResult');
-const qrImg = document.getElementById('qrImg');
-const qrActive = document.getElementById('qrActive');
-const qrPlaceholder = document.getElementById('qrPlaceholder');
 
 form.addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -278,27 +252,6 @@ form.addEventListener('submit', async (e) => {
     pairBtn.textContent = 'Generar código';
   }
 });
-
-async function pollQrStatus() {
-  try {
-    const res = await fetch('/qr/status', { cache: 'no-store' });
-    if (!res.ok) return;
-    const data = await res.json();
-    if (data.qrImage) {
-      if (qrImg && qrImg.src !== data.qrImage) qrImg.src = data.qrImage;
-      if (qrActive) qrActive.style.display = 'block';
-      if (qrPlaceholder) qrPlaceholder.style.display = 'none';
-    } else {
-      if (qrActive) qrActive.style.display = 'none';
-      if (qrPlaceholder) {
-        qrPlaceholder.style.display = 'block';
-        qrPlaceholder.innerHTML = '<p class="note">' + (data.connected ? 'Yuki ya está conectada a WhatsApp.' : 'No hay un código QR activo en este momento. Puedes intentar vincular usando un <strong>código de 8 caracteres</strong> aquí abajo o revisar los logs del servidor.') + '</p>';
-      }
-    }
-  } catch {}
-}
-
-setInterval(pollQrStatus, 4000);
 </script>
 </body>
 </html>`);
@@ -334,8 +287,6 @@ process.on('unhandledRejection', (reason) => {
 const handler = new CommandHandler();
 const PREFIX = '!';
 
-// JID exacto de Meta AI. Configúralo en las variables de entorno de Render.
-// Ejemplo de formato: identificador@server.whatsapp.net (usa el valor real de tus logs).
 const META_AI_JID = normalizeJid(process.env.META_AI_JID || '');
 
 function normalizeJid(jid) {
@@ -345,8 +296,6 @@ function normalizeJid(jid) {
 function isMetaAIMessage(message, sender) {
     if (!META_AI_JID || !message?.key) return false;
 
-    // Se comparan únicamente identificadores proporcionados por el mensaje/socket.
-    // Nunca se usa pushName, nombre de contacto ni texto para autenticar a Meta AI.
     const candidateJids = [
         sender,
         message.key.remoteJid,
@@ -479,7 +428,7 @@ async function startYuki() {
     }
     await gachaDatabaseReady;
     const { state, saveCreds } = await loadAuthState();
-    const { default: makeWASocket, DisconnectReason } = await import('@whiskeysockets/baileys');
+    const { default: makeWASocket, DisconnectReason, Browsers } = await import('@whiskeysockets/baileys');
     const hasRegisteredSession = Boolean(state.creds.registered && state.creds.me?.id);
     if (hasRegisteredSession) {
         console.log('✅ Se encontró una sesión de WhatsApp previamente vinculada.');
@@ -489,7 +438,7 @@ async function startYuki() {
     const sock = makeWASocket({
         auth: state,
         logger: pino({ level: 'silent' }),
-        browser: ['YukiBot', 'Chrome', '120.0.0'],
+        browser: Browsers.macOS('Desktop'),
         syncFullHistory: false
     });
     activeSock = sock;
@@ -512,29 +461,30 @@ async function startYuki() {
     sock.ev.on('connection.update', async (update) => {
         const { connection, lastDisconnect, qr } = update;
         if (qr) {
-            if (qr !== currentQr || !currentQrImage) {
-                currentQr = qr;
-                currentQrImage = null;
-                try {
-                    const qrImage = await QRCode.toDataURL(qr, {
-                        errorCorrectionLevel: 'H',
-                        margin: 4,
-                        width: 360
-                    });
-                    if (currentQr === qr) currentQrImage = qrImage;
-                } catch (error) {
-                    if (currentQr === qr) currentQr = null;
-                    console.error('❌ No se pudo preparar el QR de vinculación de WhatsApp:', error.message);
-                }
-            }
             if (hasRegisteredSession) {
-                console.warn('⚠️ WhatsApp solicita un QR nuevo pese a tener sesión registrada; revisa /qr si necesitas revincular.');
+                currentQr = null;
+                currentQrImage = null;
+                console.warn('⚠️ WhatsApp solicita un QR nuevo aunque hay una sesión guardada. Comprueba que DATABASE_URL y YUKI_AUTH_ENCRYPTION_KEY no hayan cambiado y que solo haya una instancia del bot.');
             } else {
+                if (qr !== currentQr || !currentQrImage) {
+                    currentQr = qr;
+                    currentQrImage = null;
+                    try {
+                        const qrImage = await QRCode.toDataURL(qr, {
+                            errorCorrectionLevel: 'H',
+                            margin: 4,
+                            width: 360
+                        });
+                        if (currentQr === qr) currentQrImage = qrImage;
+                    } catch (error) {
+                        if (currentQr === qr) currentQr = null;
+                        console.error('❌ No se pudo preparar el QR de vinculación de WhatsApp:', error.message);
+                    }
+                }
                 console.log('📱 QR para vincular el número de Yuki disponible en /qr. Configura QR_ACCESS_TOKEN para abrirlo.');
             }
         }
         if (connection === 'close') {
-            isSocketConnected = false;
             currentQr = null;
             currentQrImage = null;
             activeSock = null;
@@ -551,7 +501,6 @@ async function startYuki() {
             console.log(`🔄 Conexión cerrada (Código: ${statusCode}). Reconectando en 4 segundos...`);
             scheduleReconnect();
         } else if (connection === 'open') {
-            isSocketConnected = true;
             if (reconnectTimer) {
                 clearTimeout(reconnectTimer);
                 reconnectTimer = null;
@@ -581,7 +530,6 @@ async function startYuki() {
         });
     });
     sock.ev.on('group-participants.update', (update) => {
-        // handleParticipantsUpdate nunca lanza: registra cualquier fallo en consola.
         handleParticipantsUpdate({
             sock,
             db,
@@ -681,13 +629,10 @@ async function startYuki() {
         }
         trace(m, 'upsert:texto', { tipo: messageType, body: body.slice(0, 60) });
 
-        // Diagnóstico útil para confirmar el JID que WhatsApp entrega para Meta AI.
         if (isMetaAI) {
             console.log('💗 [Yuki] Mensaje de Meta AI verificado por JID:', sender);
         }
 
-        // En chats privados, Yuki rechaza propuestas de matrimonio de cualquier remitente
-        // cuyo JID no coincida exactamente con META_AI_JID.
         if (
             !m.key.fromMe &&
             !m.key.remoteJid.endsWith('@g.us') &&
@@ -727,8 +672,7 @@ async function startYuki() {
             await safeReply(sock, m.key.remoteJid, { text: `「✿」 ${replyText}` }, { quoted: m });
             return;
         }
-        // Prefijos válidos: en grupos son los guardados en group_settings.group_prefixes
-        // (por defecto "!"); en privados solo el prefijo global.
+
         const isGroupChat = m.key.remoteJid.endsWith('@g.us');
         const allowedPrefixes = isGroupChat ? await getGroupPrefixes(db, m.key.remoteJid) : [PREFIX];
         const usedPrefix = pickUsedPrefix(body, allowedPrefixes)
@@ -737,8 +681,6 @@ async function startYuki() {
 
         if (!usedPrefix) {
             trace(m, 'upsert:a-IA-conversacional', 'el texto no empieza con ningún prefijo permitido');
-            // El quinto argumento comunica la identidad verificada a aiChat.js.
-            // aiChat.js debe aceptar y utilizar estas opciones para garantizar prioridad real.
             await handleConversationalAI(sock, m, body, safeReply, {
                 isMetaAI,
                 metaAIJid: META_AI_JID
