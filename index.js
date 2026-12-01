@@ -27,8 +27,10 @@ const dataDir = process.env.YUKI_DATA_DIR
     ? path.resolve(process.env.YUKI_DATA_DIR)
     : __dirname;
 
+let latestQr = null;
 let currentQr = null;
 let currentQrImage = null;
+let isSocketConnected = false;
 let activeSock = null;
 let lastPairingCode = null;
 let lastPairingPhone = null;
@@ -95,51 +97,75 @@ function safeReply(sock, jid, content, options = {}) {
     });
 }
 
-function verifyQrBasicAuth(req, res) {
+function safeEqualString(a, b) {
+    if (typeof a !== 'string' || typeof b !== 'string' || !a || !b) return false;
+    const bufA = Buffer.from(a);
+    const bufB = Buffer.from(b);
+    if (bufA.length !== bufB.length) return false;
+    return timingSafeEqual(bufA, bufB);
+}
+
+function verifyQrAccess(req, res) {
     const accessToken = process.env.QR_ACCESS_TOKEN;
     if (!accessToken || accessToken.length < 32) {
         res.status(503).send('Configura QR_ACCESS_TOKEN con al menos 32 caracteres en el entorno del servidor.');
         return false;
     }
+
+    const providedToken = String(
+        req.headers['x-qr-token'] || req.query?.token || req.body?.token || ''
+    );
+    if (safeEqualString(providedToken, accessToken)) {
+        return true;
+    }
+
     const authorization = req.get('authorization') || '';
     const credentialsMatch = authorization.match(/^Basic\s+([A-Za-z0-9+/]+={0,2})$/i);
     const credentials = credentialsMatch
         ? Buffer.from(credentialsMatch[1], 'base64').toString('utf8')
         : '';
     const separator = credentials.indexOf(':');
-    const password = Buffer.from(separator === -1 ? '' : credentials.slice(separator + 1));
-    const expectedPassword = Buffer.from(accessToken);
-    if (
-        separator === -1
-        || credentials.slice(0, separator) !== 'yuki'
-        || password.length !== expectedPassword.length
-        || !timingSafeEqual(password, expectedPassword)
-    ) {
-        res.set('WWW-Authenticate', 'Basic realm="YukiBot QR", charset="UTF-8"');
-        res.sendStatus(401);
-        return false;
+    const user = separator === -1 ? '' : credentials.slice(0, separator);
+    const password = separator === -1 ? '' : credentials.slice(separator + 1);
+
+    if (user === 'yuki' && safeEqualString(password, accessToken)) {
+        return true;
     }
-    return true;
+
+    res.set('WWW-Authenticate', 'Basic realm="YukiBot QR", charset="UTF-8"');
+    res.status(401).json({ error: 'No autorizado' });
+    return false;
 }
 
-app.get('/', (req, res) => {
-    res.send('Yuki Bot está activo.');
-});
-
-app.get('/health', (req, res) => {
-    res.status(200).type('text/plain').send('ok');
-});
-
-app.post('/qr/pair', async (req, res) => {
-    if (!verifyQrBasicAuth(req, res)) return;
-
+async function requestPairingCodeWithTimeout(cleanPhone) {
     if (!activeSock || typeof activeSock.requestPairingCode !== 'function') {
-        return res.status(503).json({
-            error: 'El socket de WhatsApp aún no está listo. Espera unos segundos y vuelve a intentarlo.'
-        });
+        throw new Error('El socket de WhatsApp aún no está listo. Espera unos segundos y vuelve a intentarlo.');
     }
 
-    const rawPhone = String(req.body?.phone || '');
+    const code = await Promise.race([
+        activeSock.requestPairingCode(cleanPhone),
+        new Promise((_, reject) =>
+            setTimeout(
+                () =>
+                    reject(
+                        new Error(
+                            'WhatsApp tardó demasiado en responder. Revisa los logs en Render e inténtalo de nuevo.'
+                        )
+                    ),
+                20000
+            )
+        ),
+    ]);
+
+    lastPairingCode = code;
+    lastPairingPhone = cleanPhone;
+    return code;
+}
+
+async function handlePairCodeRequest(req, res) {
+    if (!verifyQrAccess(req, res)) return;
+
+    const rawPhone = String(req.body?.phone || '').trim();
     const cleanPhone = rawPhone.replace(/\D/g, '');
     if (cleanPhone.length < 8 || cleanPhone.length > 15) {
         return res.status(400).json({
@@ -148,20 +174,49 @@ app.post('/qr/pair', async (req, res) => {
     }
 
     try {
-        const code = await activeSock.requestPairingCode(cleanPhone);
-        lastPairingCode = code;
-        lastPairingPhone = cleanPhone;
-        return res.json({ code, phone: cleanPhone });
+        const code = await requestPairingCodeWithTimeout(cleanPhone);
+        return res.json({
+            ok: true,
+            code,
+            pairingCode: code,
+            phone: cleanPhone
+        });
     } catch (error) {
-        console.error('❌ Error al generar el código de 8 caracteres:', error);
-        return res.status(500).json({
-            error: error?.message || 'No se pudo generar el código de vinculación.'
+        console.error('❌ Error en /api/pair-code:', error);
+        return res.status(400).json({
+            error: error?.message || 'No se pudo generar el código de 8 caracteres.'
         });
     }
+}
+
+app.get('/', (req, res) => {
+    const query = req.query.token
+        ? `?token=${encodeURIComponent(req.query.token)}`
+        : '';
+    res.redirect(`/qr${query}`);
 });
 
+app.get('/health', (req, res) => {
+    res.status(200).json({ ok: true, connected: isSocketConnected });
+});
+
+app.get('/api/qr', (req, res) => {
+    if (!verifyQrAccess(req, res)) return;
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.json({
+        connected: isSocketConnected,
+        qr: isSocketConnected ? null : latestQr,
+        qrImage: isSocketConnected ? null : currentQrImage,
+        pairingCode: isSocketConnected ? null : lastPairingCode,
+        phone: isSocketConnected ? null : lastPairingPhone
+    });
+});
+
+app.post('/api/pair-code', handlePairCodeRequest);
+app.post('/qr/pair', handlePairCodeRequest);
+
 app.get('/qr', async (req, res) => {
-    if (!verifyQrBasicAuth(req, res)) return;
+    if (!verifyQrAccess(req, res)) return;
 
     res.set({
         'Cache-Control': 'no-store, no-cache, must-revalidate, private',
@@ -170,101 +225,224 @@ app.get('/qr', async (req, res) => {
         'X-Content-Type-Options': 'nosniff'
     });
 
-    const qrSectionHtml = currentQrImage
-        ? `
-            <p>Con el teléfono del número de Yuki, abre <strong>WhatsApp &gt; Dispositivos vinculados &gt; Vincular un dispositivo</strong> y escanea este código.</p>
-            <img src="${currentQrImage}" alt="Código QR para vincular el número de Yuki con WhatsApp">
-            <p class="note">Este QR vincula el número de Yuki al bot; no es un QR de contacto ni debe escanearse desde otros números.</p>
-            <p class="note">WhatsApp hace caducar el código cada pocos segundos. Esta página se recarga sola para mostrar el QR vigente.</p>
-        `
-        : `
-            <p class="note">No hay un código QR activo en este momento (la página se recarga sola cada 10 segundos). Puedes intentar vincular usando un <strong>código de 8 caracteres</strong> aquí abajo o revisar los logs del servidor.</p>
-        `;
-
-    const initialCodeHtml = lastPairingCode
-        ? `<div id="pairResult" class="code-box">Código (${lastPairingPhone || ''}): <strong>${lastPairingCode}</strong></div>`
-        : `<div id="pairResult" class="code-box" style="display:none;"></div>`;
-
     res.type('html').send(`<!doctype html>
 <html lang="es">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Vincular el número de Yuki</title>
-<style>
-body{font-family:system-ui,sans-serif;text-align:center;margin:2rem auto;padding:0 1rem;max-width:30rem;line-height:1.45}
-img{width:min(100%,360px);height:auto;border-radius:8px}
-.note{color:#555;font-size:0.92rem}
-.box{margin-top:2rem;padding-top:1.5rem;border-top:1px solid #ddd}
-.row{display:flex;gap:0.5rem;justify-content:center;flex-wrap:wrap;margin-top:0.75rem}
-input{padding:0.6rem 0.75rem;border:1px solid #aaa;border-radius:6px;font-size:1rem;min-width:13rem}
-button{padding:0.6rem 1rem;border:0;border-radius:6px;background:#111827;color:#fff;font-size:1rem;cursor:pointer}
-button:disabled{opacity:0.6;cursor:not-allowed}
-.code-box{margin-top:1rem;padding:0.9rem;border-radius:8px;background:#f3f4f6;font-size:1.25rem;letter-spacing:0.12em}
-.err{color:#b91c1c;margin-top:0.75rem;font-size:0.95rem}
-</style>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Yuki-Bot MD — Vincular WhatsApp</title>
+  <style>
+    body {
+      font-family: system-ui, sans-serif;
+      background: #0f1117;
+      color: #f3f4f6;
+      display: flex;
+      min-height: 100vh;
+      align-items: center;
+      justify-content: center;
+      margin: 0;
+      padding: 20px;
+    }
+    .card {
+      background: #181b24;
+      border: 1px solid #2a2f3d;
+      border-radius: 16px;
+      padding: 28px;
+      max-width: 400px;
+      width: 100%;
+      text-align: center;
+    }
+    .qr-img {
+      width: min(100%, 260px);
+      height: auto;
+      border-radius: 12px;
+      margin: 14px auto;
+      background: #fff;
+      padding: 8px;
+    }
+    .code-box {
+      background: #10131a;
+      border: 1px solid #3b82f6;
+      border-radius: 12px;
+      padding: 16px;
+      margin: 16px 0;
+      font-size: 28px;
+      font-weight: 700;
+      letter-spacing: 6px;
+      color: #60a5fa;
+      user-select: all;
+    }
+    .pair-form {
+      display: flex;
+      gap: 8px;
+      margin-top: 14px;
+    }
+    input {
+      flex: 1;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid #374151;
+      background: #0f1117;
+      color: #f3f4f6;
+      font-size: 14px;
+    }
+    button {
+      padding: 10px 14px;
+      border-radius: 10px;
+      border: 0;
+      background: #2563eb;
+      color: #fff;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+    button:hover:not(:disabled) {
+      background: #1d4ed8;
+    }
+    .muted {
+      color: #9ca3af;
+      font-size: 13px;
+    }
+  </style>
 </head>
 <body>
-<h1>Vincular el número de Yuki</h1>
-${qrSectionHtml}
+  <div class="card">
+    <h2>Yuki-Bot MD</h2>
+    <p id="status" class="muted">Escribe tu número con código de país para pedir el código de 8 caracteres.</p>
 
-<div class="box">
-<h2>Vincular con código de 8 caracteres</h2>
-<p class="note">Escribe el número completo con código de país (sin + ni espacios). Luego ve a WhatsApp &gt; Dispositivos vinculados &gt; Vincular con el número de teléfono.</p>
-<form id="pairForm" class="row">
-<input id="phoneInput" name="phone" type="tel" inputmode="numeric" placeholder="Ej. 573001234567" required>
-<button id="pairBtn" type="submit">Generar código</button>
-</form>
-<div id="pairError" class="err"></div>
-${initialCodeHtml}
-</div>
+    <img id="qr-img" class="qr-img" alt="Código QR de WhatsApp" style="display:none;" />
+    <div id="code-box" class="code-box" style="display:none;"></div>
 
-<script>
-const form = document.getElementById('pairForm');
-const phoneInput = document.getElementById('phoneInput');
-const pairBtn = document.getElementById('pairBtn');
-const pairError = document.getElementById('pairError');
-const pairResult = document.getElementById('pairResult');
+    <form id="pair-form" class="pair-form">
+      <input
+        id="phone-input"
+        type="text"
+        placeholder="Ej. 573001234567"
+        required
+      />
+      <button id="submit-btn" type="submit">Generar código</button>
+    </form>
 
-form.addEventListener('submit', async (e) => {
-  e.preventDefault();
-  pairError.textContent = '';
-  pairBtn.disabled = true;
-  pairBtn.textContent = 'Generando...';
+    <p class="muted" style="margin-top:16px;">
+      WhatsApp &rarr; Dispositivos vinculados &rarr; Vincular con número de teléfono
+    </p>
+  </div>
 
-  try {
-    const response = await fetch('/qr/pair', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ phone: phoneInput.value })
+  <script>
+    const params = new URLSearchParams(window.location.search);
+    const token = params.get("token") || "";
+    const apiUrl = \`/api/qr\${token ? \`?token=\${encodeURIComponent(token)}\` : ""}\`;
+
+    let isRequesting = false;
+    let customErrorMessage = "";
+
+    document.getElementById("pair-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (isRequesting) return;
+
+      const phone = document.getElementById("phone-input").value.trim();
+      const statusEl = document.getElementById("status");
+      const btnEl = document.getElementById("submit-btn");
+
+      isRequesting = true;
+      customErrorMessage = "";
+      btnEl.disabled = true;
+      statusEl.textContent = "Solicitando código de 8 caracteres a WhatsApp...";
+
+      try {
+        const res = await fetch("/api/pair-code", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ phone, token }),
+        });
+
+        const rawText = await res.text();
+        let data = {};
+        try {
+          data = JSON.parse(rawText);
+        } catch {
+          data = { error: \`Respuesta inesperada del servidor (\${res.status}).\` };
+        }
+
+        if (!res.ok) {
+          customErrorMessage = data.error || \`Error \${res.status} al generar código.\`;
+          statusEl.textContent = customErrorMessage;
+          return;
+        }
+
+        customErrorMessage = "";
+        await refreshStatus();
+      } catch (err) {
+        customErrorMessage = \`Sin conexión con el servidor: \${err?.message || "red"}\`;
+        statusEl.textContent = customErrorMessage;
+      } finally {
+        isRequesting = false;
+        btnEl.disabled = false;
+      }
     });
-    const data = await response.json();
-    if (!response.ok) {
-      pairError.textContent = data.error || 'No se pudo generar el código.';
-    } else {
-      pairResult.style.display = 'block';
-      pairResult.innerHTML = 'Código (' + data.phone + '): <strong>' + data.code + '</strong>';
-    }
-  } catch (err) {
-    pairError.textContent = 'Error de red al solicitar el código.';
-  } finally {
-    pairBtn.disabled = false;
-    pairBtn.textContent = 'Generar código';
-  }
-});
 
-// Recarga automática para mostrar el QR vigente, sin interrumpir si estás escribiendo el número.
-setInterval(() => {
-  if (document.activeElement === phoneInput || phoneInput.value) return;
-  if (pairBtn.disabled) return;
-  location.reload();
-}, 10000);
-</script>
+    async function refreshStatus() {
+      if (isRequesting) return;
+
+      const statusEl = document.getElementById("status");
+      const codeBoxEl = document.getElementById("code-box");
+      const qrImgEl = document.getElementById("qr-img");
+
+      try {
+        const res = await fetch(apiUrl, { cache: "no-store" });
+        if (res.status === 401) {
+          codeBoxEl.style.display = "none";
+          qrImgEl.style.display = "none";
+          statusEl.textContent = "Falta o es incorrecto el token en la URL (?token=...) o autenticación.";
+          return;
+        }
+
+        const data = await res.json();
+
+        if (data.connected) {
+          customErrorMessage = "";
+          codeBoxEl.style.display = "none";
+          qrImgEl.style.display = "none";
+          statusEl.textContent = "Conectado a WhatsApp. Ya puedes cerrar esta página.";
+          return;
+        }
+
+        if (data.qrImage) {
+          qrImgEl.src = data.qrImage;
+          qrImgEl.style.display = "block";
+        } else {
+          qrImgEl.style.display = "none";
+        }
+
+        if (data.pairingCode) {
+          customErrorMessage = "";
+          codeBoxEl.style.display = "block";
+          codeBoxEl.textContent = data.pairingCode;
+          statusEl.textContent = \`Ingresa este código de 8 caracteres en WhatsApp (\${data.phone || "número"}):\`;
+        } else {
+          codeBoxEl.style.display = "none";
+          if (customErrorMessage) {
+            statusEl.textContent = customErrorMessage;
+          }
+        }
+      } catch {
+        codeBoxEl.style.display = "none";
+        qrImgEl.style.display = "none";
+        statusEl.textContent = customErrorMessage || "No se pudo conectar con el servidor del bot.";
+      }
+    }
+
+    refreshStatus();
+    setInterval(refreshStatus, 3000);
+  </script>
 </body>
 </html>`);
 });
 
-app.listen(port, () => {
+app.listen(port, '0.0.0.0', () => {
     console.log(`Servidor de Yuki escuchando en el puerto ${port}`);
 });
 
@@ -294,6 +472,8 @@ process.on('unhandledRejection', (reason) => {
 const handler = new CommandHandler();
 const PREFIX = '!';
 
+// JID exacto de Meta AI. Configúralo en las variables de entorno de Render.
+// Ejemplo de formato: identificador@server.whatsapp.net (usa el valor real de tus logs).
 const META_AI_JID = normalizeJid(process.env.META_AI_JID || '');
 
 function normalizeJid(jid) {
@@ -303,6 +483,8 @@ function normalizeJid(jid) {
 function isMetaAIMessage(message, sender) {
     if (!META_AI_JID || !message?.key) return false;
 
+    // Se comparan únicamente identificadores proporcionados por el mensaje/socket.
+    // Nunca se usa pushName, nombre de contacto ni texto para autenticar a Meta AI.
     const candidateJids = [
         sender,
         message.key.remoteJid,
@@ -429,39 +611,13 @@ function resetLoggedOutSession() {
 
 async function startYuki() {
     console.log('📂 Cargando sesión de Yuki...');
-
-    // Diagnóstico: qué versión de Baileys quedó realmente instalada.
-    try {
-        const pkgPath = path.join(__dirname, 'node_modules', '@whiskeysockets', 'baileys', 'package.json');
-        const pkg = JSON.parse(await fs.readFile(pkgPath, 'utf8'));
-        console.log('Baileys instalado:', pkg.version);
-    } catch (e) {
-        console.log('No pude leer la versión de Baileys instalada:', e.message);
-    }
-
     if (db.ready) {
         await db.ready;
         console.log('✅ Datos del bot conectados a Neon.');
     }
     await gachaDatabaseReady;
     const { state, saveCreds } = await loadAuthState();
-    const {
-        default: makeWASocket,
-        DisconnectReason,
-        Browsers,
-        fetchLatestBaileysVersion
-    } = await import('@whiskeysockets/baileys');
-
-    // Pide a WhatsApp la versión web vigente; si falla, Baileys usa la suya por defecto.
-    let waVersion;
-    try {
-        const latest = await fetchLatestBaileysVersion();
-        waVersion = latest.version;
-        console.log('Versión de WhatsApp Web:', waVersion.join('.'), latest.isLatest ? '(última)' : '(no se pudo confirmar la última)');
-    } catch (e) {
-        console.warn('⚠️ No se pudo obtener la versión de WhatsApp Web; se usa la versión por defecto de Baileys:', e.message);
-    }
-
+    const { default: makeWASocket, DisconnectReason, Browsers } = await import('@whiskeysockets/baileys');
     const hasRegisteredSession = Boolean(state.creds.registered && state.creds.me?.id);
     if (hasRegisteredSession) {
         console.log('✅ Se encontró una sesión de WhatsApp previamente vinculada.');
@@ -469,7 +625,6 @@ async function startYuki() {
         console.log('ℹ️ No hay una sesión vinculada guardada. El primer QR debe escanearse una vez.');
     }
     const sock = makeWASocket({
-        ...(waVersion ? { version: waVersion } : {}),
         auth: state,
         logger: pino({ level: 'silent' }),
         browser: Browsers.macOS('Desktop'),
@@ -495,6 +650,7 @@ async function startYuki() {
     sock.ev.on('connection.update', async (update) => {
         const { connection, lastDisconnect, qr } = update;
         if (qr) {
+            latestQr = qr;
             if (hasRegisteredSession) {
                 currentQr = null;
                 currentQrImage = null;
@@ -519,11 +675,12 @@ async function startYuki() {
             }
         }
         if (connection === 'close') {
+            isSocketConnected = false;
+            latestQr = null;
             currentQr = null;
             currentQrImage = null;
             activeSock = null;
             const statusCode = lastDisconnect?.error?.output?.statusCode;
-            console.log('Detalle del cierre:', lastDisconnect?.error?.message, JSON.stringify(lastDisconnect?.error?.output?.payload || {}));
             if (statusCode === DisconnectReason.loggedOut) {
                 console.warn('⚠️ WhatsApp revocó la sesión guardada. Limpiando solo la autenticación para solicitar un QR nuevo...');
                 resetLoggedOutSession();
@@ -536,10 +693,12 @@ async function startYuki() {
             console.log(`🔄 Conexión cerrada (Código: ${statusCode}). Reconectando en 4 segundos...`);
             scheduleReconnect();
         } else if (connection === 'open') {
+            isSocketConnected = true;
             if (reconnectTimer) {
                 clearTimeout(reconnectTimer);
                 reconnectTimer = null;
             }
+            latestQr = null;
             currentQr = null;
             currentQrImage = null;
             lastPairingCode = null;
@@ -565,6 +724,7 @@ async function startYuki() {
         });
     });
     sock.ev.on('group-participants.update', (update) => {
+        // handleParticipantsUpdate nunca lanza: registra cualquier fallo en consola.
         handleParticipantsUpdate({
             sock,
             db,
@@ -664,10 +824,13 @@ async function startYuki() {
         }
         trace(m, 'upsert:texto', { tipo: messageType, body: body.slice(0, 60) });
 
+        // Diagnóstico útil para confirmar el JID que WhatsApp entrega para Meta AI.
         if (isMetaAI) {
             console.log('💗 [Yuki] Mensaje de Meta AI verificado por JID:', sender);
         }
 
+        // En chats privados, Yuki rechaza propuestas de matrimonio de cualquier remitente
+        // cuyo JID no coincida exactamente con META_AI_JID.
         if (
             !m.key.fromMe &&
             !m.key.remoteJid.endsWith('@g.us') &&
@@ -707,7 +870,8 @@ async function startYuki() {
             await safeReply(sock, m.key.remoteJid, { text: `「✿」 ${replyText}` }, { quoted: m });
             return;
         }
-
+        // Prefijos válidos: en grupos son los guardados en group_settings.group_prefixes
+        // (por defecto "!"); en privados solo el prefijo global.
         const isGroupChat = m.key.remoteJid.endsWith('@g.us');
         const allowedPrefixes = isGroupChat ? await getGroupPrefixes(db, m.key.remoteJid) : [PREFIX];
         const usedPrefix = pickUsedPrefix(body, allowedPrefixes)
@@ -716,6 +880,8 @@ async function startYuki() {
 
         if (!usedPrefix) {
             trace(m, 'upsert:a-IA-conversacional', 'el texto no empieza con ningún prefijo permitido');
+            // El quinto argumento comunica la identidad verificada a aiChat.js.
+            // aiChat.js debe aceptar y utilizar estas opciones para garantizar prioridad real.
             await handleConversationalAI(sock, m, body, safeReply, {
                 isMetaAI,
                 metaAIJid: META_AI_JID
