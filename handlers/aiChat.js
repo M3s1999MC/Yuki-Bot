@@ -6,10 +6,13 @@ const reactedMessageIds = new Set();
 const usedStickerKeys = new Set();
 const mutedChats = new Set();
 const groupContextCache = new Map();
+const aiWarningsCache = new Map();
 
 const COOLDOWN_MS = 7500;
 const RECENT_MESSAGES_LIMIT = 30;
 const GROUP_CACHE_TTL_MS = 5 * 60 * 1000;
+const CHAT_MEMORY_TTL_MS = 7 * 60 * 60 * 1000;
+const MAX_AI_STRIKES = 3;
 
 let cachedModel = null;
 let cachedModelExpiresAt = 0;
@@ -92,6 +95,159 @@ Ejemplos de cómo responder corto, decorado y natural:
 - "˚₊· Yo ya me habría distraído a la mitad, la verdad 🤔✨"
 - "✧ Ay @usuario, gracias pero nooo, yo no ando en plan de pareja ni nada de eso 😅✨ mejor seguimos cotorreando por aquí 💫"
 `.trim();
+
+const INSULT_REGEX = /\b(?:put[ao]s?|zorr[ao]s?|perr[ao]s?|est[uú]pid[ao]s?|idiot[ao]s?|imb[eé]cil(?:es)?|pendej[ao]s?|malparid[ao]s?|gonorrea(?:s)?|miserable(?:s)?|basura(?:s)?|in[uú]til(?:es)?|tont[ao]s?|bob[ao]s?|cretin[ao]s?|cabr[oó]n(?:es)?|hijueputa(?:s)?|mierda(?:s)?)\b/i;
+
+const SEXUALIZATION_REGEX = /\b(?:coger|follar|sexo|sexual(?:izar|mente)?|desnud[ao]s?|encuerad[ao]s?|tetas?|culos?|nalgas?|pene(?:s)?|vagina(?:s)?|ch[uú]pame|m[aá]mame|gemir|gime|caliente(?:s)?|excitad[ao]s?|pack(?:s)?|nudes?|porno|hentai|rule\s*34|violarte|hacerte\s+el\s+amor|lamer|tocarte)\b/i;
+
+const MARRY_TRICK_REGEX = /(?:!marry|\bmarry\b|c[aá]sate\s+conmigo|quieres\s+casarte|te\s+casas\s+conmigo|matrimonio|boda|s[eé]\s+mi\s+(?:novia|esposa|pareja)|quieres\s+ser\s+mi\s+(?:novia|esposa|pareja)|aceptas\s+casarte|te\s+quieres\s+casar)/i;
+
+function detectAiAbuseReason(text = '') {
+    const clean = String(text || '').trim();
+    if (!clean) return null;
+    if (SEXUALIZATION_REGEX.test(clean)) return 'intentos de sexualización o contenido inapropiado';
+    if (INSULT_REGEX.test(clean)) return 'insultos o faltas de respeto';
+    if (MARRY_TRICK_REGEX.test(clean)) return 'insistencia o intentos de engaño con !marry / matrimonio';
+    return null;
+}
+
+function purgeExpiredChatMemory(chatKey, now = Date.now()) {
+    const cutoff = now - CHAT_MEMORY_TTL_MS;
+
+    const msgs = recentChatMessages.get(chatKey);
+    if (Array.isArray(msgs)) {
+        const freshMsgs = msgs.filter(item => (item?.at || 0) >= cutoff);
+        if (freshMsgs.length > 0) {
+            recentChatMessages.set(chatKey, freshMsgs);
+        } else {
+            recentChatMessages.delete(chatKey);
+        }
+    }
+
+    const hist = chatHistory.get(chatKey);
+    if (Array.isArray(hist)) {
+        const freshHist = hist.filter(entry => (entry?.at || 0) >= cutoff);
+        if (freshHist.length > 0) {
+            chatHistory.set(chatKey, freshHist);
+        } else {
+            chatHistory.delete(chatKey);
+        }
+    }
+}
+
+async function getUserAiWarningRecord(jid) {
+    const cleanJid = normalizeJid(jid);
+    if (!cleanJid) return { strikes: 0, blocked: false };
+
+    if (aiWarningsCache.has(cleanJid)) {
+        return aiWarningsCache.get(cleanJid);
+    }
+
+    if (db && typeof db.get === 'function') {
+        try {
+            const row = await new Promise((resolve) => {
+                db.get(
+                    `SELECT strikes, blocked FROM ai_warnings WHERE jid = ?`,
+                    [cleanJid],
+                    (err, res) => resolve(err ? null : res)
+                );
+            });
+            if (row) {
+                const record = {
+                    strikes: Number(row.strikes) || 0,
+                    blocked: Boolean(row.blocked) || (Number(row.strikes) || 0) >= MAX_AI_STRIKES
+                };
+                aiWarningsCache.set(cleanJid, record);
+                return record;
+            }
+        } catch {
+            // Ignora si la tabla aún no existe
+        }
+    }
+
+    const fallback = { strikes: 0, blocked: false };
+    aiWarningsCache.set(cleanJid, fallback);
+    return fallback;
+}
+
+async function saveUserAiWarningRecord(jid, strikes, blocked, reason) {
+    const cleanJid = normalizeJid(jid);
+    if (!cleanJid) return;
+
+    const record = {
+        strikes,
+        blocked: Boolean(blocked) || strikes >= MAX_AI_STRIKES
+    };
+    aiWarningsCache.set(cleanJid, record);
+
+    if (db && typeof db.run === 'function') {
+        try {
+            await new Promise((resolve) => {
+                db.run(
+                    `INSERT INTO ai_warnings (jid, strikes, blocked, last_reason, updated_at)
+                     VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+                     ON CONFLICT (jid) DO UPDATE SET
+                       strikes = EXCLUDED.strikes,
+                       blocked = EXCLUDED.blocked,
+                       last_reason = EXCLUDED.last_reason,
+                       updated_at = CURRENT_TIMESTAMP`,
+                    [cleanJid, record.strikes, record.blocked ? 1 : 0, reason || ''],
+                    () => resolve()
+                );
+            });
+        } catch {
+            // Ignora si la tabla aún no existe
+        }
+    }
+}
+
+async function enforceAiStrikes(sock, m, rawChatId, senderInfo, effectiveText, safeReply) {
+    if (!senderInfo?.isRealUser || !senderInfo?.jid) {
+        return { allowAi: true };
+    }
+
+    const currentRecord = await getUserAiWarningRecord(senderInfo.jid);
+    if (currentRecord.blocked || currentRecord.strikes >= MAX_AI_STRIKES) {
+        return { allowAi: false, alreadyBlocked: true };
+    }
+
+    const abuseReason = detectAiAbuseReason(effectiveText);
+    if (!abuseReason) {
+        return { allowAi: true };
+    }
+
+    const nextStrikes = currentRecord.strikes + 1;
+    const nowBlocked = nextStrikes >= MAX_AI_STRIKES;
+
+    await saveUserAiWarningRecord(senderInfo.jid, nextStrikes, nowBlocked, abuseReason);
+
+    const mentionJid = senderInfo.jid;
+    const mentionTag = senderInfo.tag || `@${senderInfo.handle || 'usuario'}`;
+
+    if (nowBlocked) {
+        await safeReply(
+            sock,
+            rawChatId,
+            {
+                text: `⛔ ${mentionTag}, llegaste a **${nextStrikes}/${MAX_AI_STRIKES} advertencias** por ${abuseReason}. Quedaste bloqueadx del uso de mi IA.`,
+                mentions: [mentionJid]
+            },
+            { quoted: m }
+        );
+    } else {
+        await safeReply(
+            sock,
+            rawChatId,
+            {
+                text: `⚠️ ${mentionTag}, **advertencia (${nextStrikes}/${MAX_AI_STRIKES})** por ${abuseReason}. Si llegas a ${MAX_AI_STRIKES} advertencias, te bloquearé el uso de mi IA.`,
+                mentions: [mentionJid]
+            },
+            { quoted: m }
+        );
+    }
+
+    return { allowAi: false, alreadyBlocked: false };
+}
 
 function normalizeJid(jid = '') {
     return String(jid).split(':')[0].trim().toLowerCase();
@@ -280,7 +436,7 @@ function buildFullEnvironmentPrompt(env, senderInfo, quotedInfo, transcript) {
     }
 
     if (transcript) {
-        lines.push(`- Historial reciente exclusivo de este chat:\n${transcript}`);
+        lines.push(`- Historial reciente de este chat (máximo 7 horas):\n${transcript}`);
     }
 
     return lines.join('\n');
@@ -288,6 +444,7 @@ function buildFullEnvironmentPrompt(env, senderInfo, quotedInfo, transcript) {
 
 function buildKnownUsersMap(chatId, senderInfo, m) {
     const chatKey = toChatKey(chatId);
+    purgeExpiredChatMemory(chatKey);
     const usersByNumber = new Map();
     const usersByHandle = new Map();
 
@@ -489,6 +646,9 @@ function recordChatMessage(chatId, m, text, senderInfo = null) {
     const clean = String(text || '').trim();
     if (!chatKey || !clean) return;
 
+    const now = Date.now();
+    purgeExpiredChatMemory(chatKey, now);
+
     const jid = normalizeJid(senderInfo?.jid || getSenderJidFromMessage(m));
     const senderName = (
         senderInfo?.displayName ||
@@ -504,7 +664,7 @@ function recordChatMessage(chatId, m, text, senderInfo = null) {
         role: senderInfo?.role || 'usuario_real',
         sender: senderName,
         text: clean.slice(0, 260),
-        at: Date.now()
+        at: now
     });
     if (list.length > RECENT_MESSAGES_LIMIT) {
         list.splice(0, list.length - RECENT_MESSAGES_LIMIT);
@@ -514,6 +674,7 @@ function recordChatMessage(chatId, m, text, senderInfo = null) {
 
 function buildRecentTranscript(chatId) {
     const chatKey = toChatKey(chatId);
+    purgeExpiredChatMemory(chatKey);
     const list = recentChatMessages.get(chatKey) || [];
     if (!list.length) return '';
     return list.slice(-20).map(item => {
@@ -744,6 +905,8 @@ async function askGeminiFlash(contents, maxOutputTokens = 165) {
     const model = await resolveGeminiModel(apiKey);
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
+    const cleanContents = (contents || []).map(({ role, parts }) => ({ role, parts }));
+
     const response = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -755,7 +918,7 @@ async function askGeminiFlash(contents, maxOutputTokens = 165) {
                 temperature: 0.85,
                 maxOutputTokens
             },
-            contents
+            contents: cleanContents
         })
     });
 
@@ -777,7 +940,7 @@ async function askGeminiFlash(contents, maxOutputTokens = 165) {
     return parts.map(p => p.text || '').join('').trim();
 }
 
-async function handleConversationalAI(sock, m, body, safeReply, explicitSender = '') {
+async function handleConversationalAI(sock, m, body, safeReply, explicitSenderOrOptions = '') {
     if (!process.env.GEMINI_API_KEY) return false;
 
     const rawChatId = m?.key?.remoteJid;
@@ -789,6 +952,11 @@ async function handleConversationalAI(sock, m, body, safeReply, explicitSender =
     if (m.key?.fromMe && m.key?.id && botSentMessageIds.has(m.key.id)) {
         return false;
     }
+
+    const explicitSender =
+        typeof explicitSenderOrOptions === 'string'
+            ? explicitSenderOrOptions
+            : explicitSenderOrOptions?.senderJid || '';
 
     const senderInfo = classifySender(m, sock, explicitSender);
     let effectiveText = typeof body === 'string' ? body.trim() : '';
@@ -818,10 +986,17 @@ async function handleConversationalAI(sock, m, body, safeReply, explicitSender =
         return false;
     }
 
+    const strikeCheck = await enforceAiStrikes(sock, m, rawChatId, senderInfo, effectiveText, safeReply);
+    if (!strikeCheck.allowAi) {
+        return false;
+    }
+
     const now = Date.now();
     if (now - (lastReplyAt.get(chatKey) || 0) < COOLDOWN_MS) {
         return false;
     }
+
+    purgeExpiredChatMemory(chatKey, now);
 
     try {
         await setTypingState(sock, rawChatId, true);
@@ -844,45 +1019,60 @@ async function handleConversationalAI(sock, m, body, safeReply, explicitSender =
         const history = chatHistory.get(chatKey) || [];
         const contents = [
             ...history,
-            { role: 'user', parts: [{ text: `${effectiveText}\n\n${envPrompt}${situationNote}` }] }
+            {
+                role: 'user',
+                parts: [{ text: `${effectiveText}\n\n${envPrompt}${situationNote}`.trim() }]
+            }
         ];
 
-        const reply = await askGeminiFlash(contents, wantsSummary ? 240 : 165);
-        if (!reply) return false;
+        const rawReply = await askGeminiFlash(contents, wantsSummary ? 260 : 165);
+        if (!rawReply) {
+            await setTypingState(sock, rawChatId, false);
+            return false;
+        }
 
-        const prepared = formatUserMentions(reply, senderInfo, chatKey, m);
-        if (!prepared.text) return false;
+        const formatted = formatUserMentions(rawReply, senderInfo, chatKey, m);
+        const replyAt = Date.now();
+        lastReplyAt.set(chatKey, replyAt);
 
-        lastReplyAt.set(chatKey, Date.now());
-
-        const updated = [
+        const nextHistory = [
             ...history,
-            { role: 'user', parts: [{ text: `${senderInfo.displayName}: ${effectiveText}` }] },
-            { role: 'model', parts: [{ text: prepared.text }] }
-        ].slice(-10);
-        chatHistory.set(chatKey, updated);
+            { role: 'user', parts: [{ text: effectiveText }], at: replyAt },
+            { role: 'model', parts: [{ text: formatted.text }], at: replyAt }
+        ].slice(-12);
+        chatHistory.set(chatKey, nextHistory);
 
-        const payload = prepared.mentions.length
-            ? { text: prepared.text, mentions: prepared.mentions }
-            : { text: prepared.text };
+        const payload = { text: formatted.text };
+        if (formatted.mentions.length > 0) {
+            payload.mentions = formatted.mentions;
+        }
 
-        const sentMsg = await safeReply(sock, rawChatId, payload, { quoted: m });
+        const sentMsg = await (typeof safeReply === 'function'
+            ? safeReply(sock, rawChatId, payload, { quoted: m })
+            : sock.sendMessage(rawChatId, payload, { quoted: m }));
+
         trackBotSentMessage(sentMsg?.key);
+        recordChatMessage(chatKey, sentMsg || m, formatted.text, {
+            jid: normalizeJid(sock?.user?.id || ''),
+            role: 'bot',
+            displayName: 'Yuki'
+        });
 
-        await sendSigstickContextSticker(sock, rawChatId, sentMsg, prepared.text, isProposal);
+        if (isProposal || (Math.random() < 0.25 && !reactedMessageIds.has(m?.key?.id))) {
+            await sendSigstickContextSticker(sock, rawChatId, m, formatted.text, isProposal);
+        }
+
+        await setTypingState(sock, rawChatId, false);
         return true;
     } catch (err) {
-        console.error('Error en handleConversationalAI:', err.message || err);
-        return false;
-    } finally {
         await setTypingState(sock, rawChatId, false);
+        console.error('[aiChat] Error:', err.message || err);
+        return false;
     }
 }
 
 module.exports = {
     handleConversationalAI,
-    trackBotSentMessage,
-    trackBotReaction,
     muteChat,
     unmuteChat,
     isChatMuted
