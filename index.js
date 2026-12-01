@@ -32,8 +32,6 @@ let currentQr = null;
 let currentQrImage = null;
 let isSocketConnected = false;
 let activeSock = null;
-let lastPairingCode = null;
-let lastPairingPhone = null;
 let authStatePromise;
 let reconnectTimer;
 let authResetPromise;
@@ -139,76 +137,6 @@ function verifyQrAccess(req, res) {
     return false;
 }
 
-async function ensureSocketForPairing() {
-    if (activeSock && typeof activeSock.requestPairingCode === 'function') {
-        return activeSock;
-    }
-
-    consecutive405Count = 0;
-    await startYuki();
-
-    const deadline = Date.now() + 8000;
-    while (Date.now() < deadline) {
-        if (activeSock && typeof activeSock.requestPairingCode === 'function') {
-            return activeSock;
-        }
-        await sleep(250);
-    }
-
-    throw new Error('El socket de WhatsApp aún no está listo. Espera unos segundos y vuelve a intentarlo.');
-}
-
-async function requestPairingCodeWithTimeout(cleanPhone) {
-    const sock = await ensureSocketForPairing();
-
-    const code = await Promise.race([
-        sock.requestPairingCode(cleanPhone),
-        new Promise((_, reject) =>
-            setTimeout(
-                () =>
-                    reject(
-                        new Error(
-                            'WhatsApp tardó demasiado en responder. Revisa los logs en Render e inténtalo de nuevo.'
-                        )
-                    ),
-                20000
-            )
-        ),
-    ]);
-
-    consecutive405Count = 0;
-    lastPairingCode = code;
-    lastPairingPhone = cleanPhone;
-    return code;
-}
-
-async function handlePairCodeRequest(req, res) {
-    if (!verifyQrAccess(req, res)) return;
-
-    const rawPhone = String(req.body?.phone || '').trim();
-    const cleanPhone = rawPhone.replace(/\D/g, '');
-    if (cleanPhone.length < 8 || cleanPhone.length > 15) {
-        return res.status(400).json({
-            error: 'Ingresa el número completo con código de país, solo dígitos (ejemplo: 573001234567).'
-        });
-    }
-
-    try {
-        const code = await requestPairingCodeWithTimeout(cleanPhone);
-        return res.json({
-            ok: true,
-            code,
-            pairingCode: code,
-            phone: cleanPhone
-        });
-    } catch (error) {
-        console.error('❌ Error en /api/pair-code:', error);
-        return res.status(400).json({
-            error: error?.message || 'No se pudo generar el código de 8 caracteres.'
-        });
-    }
-}
-
 app.get('/', (req, res) => {
     const query = req.query.token
         ? `?token=${encodeURIComponent(req.query.token)}`
@@ -227,13 +155,9 @@ app.get('/api/qr', (req, res) => {
         connected: isSocketConnected,
         qr: isSocketConnected ? null : latestQr,
         qrImage: isSocketConnected ? null : currentQrImage,
-        pairingCode: isSocketConnected ? null : lastPairingCode,
-        phone: isSocketConnected ? null : lastPairingPhone
+        loopPaused: consecutive405Count >= MAX_CONSECUTIVE_405
     });
 });
-
-app.post('/api/pair-code', handlePairCodeRequest);
-app.post('/qr/pair', handlePairCodeRequest);
 
 app.get('/qr', async (req, res) => {
     if (!verifyQrAccess(req, res)) return;
@@ -250,7 +174,7 @@ app.get('/qr', async (req, res) => {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Yuki-Bot MD — Vincular WhatsApp</title>
+  <title>Yuki-Bot MD — Vincular por QR</title>
   <style>
     body {
       font-family: system-ui, sans-serif;
@@ -273,81 +197,29 @@ app.get('/qr', async (req, res) => {
       text-align: center;
     }
     .qr-img {
-      width: min(100%, 260px);
+      width: min(100%, 280px);
       height: auto;
       border-radius: 12px;
-      margin: 14px auto;
+      margin: 16px auto;
       background: #fff;
-      padding: 8px;
-    }
-    .code-box {
-      background: #10131a;
-      border: 1px solid #3b82f6;
-      border-radius: 12px;
-      padding: 16px;
-      margin: 16px 0;
-      font-size: 28px;
-      font-weight: 700;
-      letter-spacing: 6px;
-      color: #60a5fa;
-      user-select: all;
-    }
-    .pair-form {
-      display: flex;
-      gap: 8px;
-      margin-top: 14px;
-    }
-    input {
-      flex: 1;
-      padding: 10px 12px;
-      border-radius: 10px;
-      border: 1px solid #374151;
-      background: #0f1117;
-      color: #f3f4f6;
-      font-size: 14px;
-    }
-    button {
-      padding: 10px 14px;
-      border-radius: 10px;
-      border: 0;
-      background: #2563eb;
-      color: #fff;
-      font-weight: 600;
-      cursor: pointer;
-    }
-    button:disabled {
-      opacity: 0.6;
-      cursor: not-allowed;
-    }
-    button:hover:not(:disabled) {
-      background: #1d4ed8;
+      padding: 10px;
     }
     .muted {
       color: #9ca3af;
       font-size: 13px;
+      line-height: 1.5;
     }
   </style>
 </head>
 <body>
   <div class="card">
     <h2>Yuki-Bot MD</h2>
-    <p id="status" class="muted">Escribe tu número con código de país para pedir el código de 8 caracteres.</p>
+    <p id="status" class="muted">Esperando código QR de WhatsApp...</p>
 
     <img id="qr-img" class="qr-img" alt="Código QR de WhatsApp" style="display:none;" />
-    <div id="code-box" class="code-box" style="display:none;"></div>
-
-    <form id="pair-form" class="pair-form">
-      <input
-        id="phone-input"
-        type="text"
-        placeholder="Ej. 573001234567"
-        required
-      />
-      <button id="submit-btn" type="submit">Generar código</button>
-    </form>
 
     <p class="muted" style="margin-top:16px;">
-      WhatsApp &rarr; Dispositivos vinculados &rarr; Vincular con número de teléfono
+      WhatsApp &rarr; Dispositivos vinculados &rarr; Vincular un dispositivo
     </p>
   </div>
 
@@ -356,65 +228,13 @@ app.get('/qr', async (req, res) => {
     const token = params.get("token") || "";
     const apiUrl = \`/api/qr\${token ? \`?token=\${encodeURIComponent(token)}\` : ""}\`;
 
-    let isRequesting = false;
-    let customErrorMessage = "";
-
-    document.getElementById("pair-form").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      if (isRequesting) return;
-
-      const phone = document.getElementById("phone-input").value.trim();
-      const statusEl = document.getElementById("status");
-      const btnEl = document.getElementById("submit-btn");
-
-      isRequesting = true;
-      customErrorMessage = "";
-      btnEl.disabled = true;
-      statusEl.textContent = "Solicitando código de 8 caracteres a WhatsApp...";
-
-      try {
-        const res = await fetch("/api/pair-code", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ phone, token }),
-        });
-
-        const rawText = await res.text();
-        let data = {};
-        try {
-          data = JSON.parse(rawText);
-        } catch {
-          data = { error: \`Respuesta inesperada del servidor (\${res.status}).\` };
-        }
-
-        if (!res.ok) {
-          customErrorMessage = data.error || \`Error \${res.status} al generar código.\`;
-          statusEl.textContent = customErrorMessage;
-          return;
-        }
-
-        customErrorMessage = "";
-        await refreshStatus();
-      } catch (err) {
-        customErrorMessage = \`Sin conexión con el servidor: \${err?.message || "red"}\`;
-        statusEl.textContent = customErrorMessage;
-      } finally {
-        isRequesting = false;
-        btnEl.disabled = false;
-      }
-    });
-
     async function refreshStatus() {
-      if (isRequesting) return;
-
       const statusEl = document.getElementById("status");
-      const codeBoxEl = document.getElementById("code-box");
       const qrImgEl = document.getElementById("qr-img");
 
       try {
         const res = await fetch(apiUrl, { cache: "no-store" });
         if (res.status === 401) {
-          codeBoxEl.style.display = "none";
           qrImgEl.style.display = "none";
           statusEl.textContent = "Falta o es incorrecto el token en la URL (?token=...) o autenticación.";
           return;
@@ -423,8 +243,6 @@ app.get('/qr', async (req, res) => {
         const data = await res.json();
 
         if (data.connected) {
-          customErrorMessage = "";
-          codeBoxEl.style.display = "none";
           qrImgEl.style.display = "none";
           statusEl.textContent = "Conectado a WhatsApp. Ya puedes cerrar esta página.";
           return;
@@ -433,25 +251,16 @@ app.get('/qr', async (req, res) => {
         if (data.qrImage) {
           qrImgEl.src = data.qrImage;
           qrImgEl.style.display = "block";
+          statusEl.textContent = "Escanea este código QR con el teléfono del número de Yuki.";
         } else {
           qrImgEl.style.display = "none";
-        }
-
-        if (data.pairingCode) {
-          customErrorMessage = "";
-          codeBoxEl.style.display = "block";
-          codeBoxEl.textContent = data.pairingCode;
-          statusEl.textContent = \`Ingresa este código de 8 caracteres en WhatsApp (\${data.phone || "número"}):\`;
-        } else {
-          codeBoxEl.style.display = "none";
-          if (customErrorMessage) {
-            statusEl.textContent = customErrorMessage;
-          }
+          statusEl.textContent = data.loopPaused
+            ? "WhatsApp cerró el socket con código 405 y se pausó el bucle de reconexión. Revisa los logs del servidor."
+            : "No hay un código QR activo todavía. Consultando automáticamente...";
         }
       } catch {
-        codeBoxEl.style.display = "none";
         qrImgEl.style.display = "none";
-        statusEl.textContent = customErrorMessage || "No se pudo conectar con el servidor del bot.";
+        statusEl.textContent = "No se pudo conectar con el servidor del bot.";
       }
     }
 
@@ -727,8 +536,6 @@ async function startYuki() {
             latestQr = null;
             currentQr = null;
             currentQrImage = null;
-            lastPairingCode = null;
-            lastPairingPhone = null;
             console.log(`\n⚡ ¡YUKI ESTÁ ONLINE Y CONECTADA! Prefijo activo: ${PREFIX}\n`);
         }
     });
