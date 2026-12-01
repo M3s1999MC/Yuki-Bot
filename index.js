@@ -44,25 +44,63 @@ const MAX_CONSECUTIVE_405 = 3;
 // así que se consulta la build real en web.whatsapp.com y se pasa como `version`.
 const WA_VERSION_TTL_MS = 6 * 60 * 60 * 1000;
 const RECONNECT_DELAYS_405 = [5000, 15000];
+// Versión que WhatsApp aceptaba el 2026-12-01. Es solo un último recurso: puede
+// caducar cuando WhatsApp suba su mínimo. Para fijar otra sin redeploy, define
+// WA_VERSION en Render (por ejemplo 2,3000,1056665813 o 2.3000.1056665813).
+const KNOWN_GOOD_WA_VERSION = [2, 3000, 1056665813];
 let waVersionCache = { version: null, at: 0 };
+let waVersionFailures = 0;
+let waVersionBlockedUntil = 0;
+let currentWaVersion = null;
 let force405Refresh = false;
 
+function parseEnvWaVersion() {
+    const raw = process.env.WA_VERSION;
+    if (!raw) return null;
+    const parts = raw.split(/[.,\s]+/).filter(Boolean).map(Number);
+    return parts.length === 3 && parts.every(Number.isInteger) ? parts : null;
+}
+
+// Nunca lanza: siempre devuelve una versión para poder abrir el socket.
+// Orden: WA_VERSION (env) -> caché -> consulta en vivo -> última buena -> versión conocida.
 async function getWaVersion({ force = false } = {}) {
+    const pinned = parseEnvWaVersion();
+    if (pinned) {
+        currentWaVersion = pinned;
+        return pinned;
+    }
     if (!force && waVersionCache.version && Date.now() - waVersionCache.at < WA_VERSION_TTL_MS) {
+        currentWaVersion = waVersionCache.version;
         return waVersionCache.version;
     }
-    const { fetchLatestWaWebVersion } = await import('@whiskeysockets/baileys');
-    if (typeof fetchLatestWaWebVersion !== 'function') {
-        throw new Error('Esta versión de Baileys no exporta fetchLatestWaWebVersion; actualiza a 7.0.0-rc14 o superior.');
+    // Tras un fallo (p. ej. 429) no se vuelve a consultar hasta que termine el enfriamiento.
+    if (Date.now() < waVersionBlockedUntil) {
+        currentWaVersion = waVersionCache.version || KNOWN_GOOD_WA_VERSION;
+        return currentWaVersion;
     }
-    const live = await fetchLatestWaWebVersion({ timeout: 10000 });
-    if (!live || !Array.isArray(live.version) || live.isLatest === false) {
-        const detail = live?.error?.message || 'respuesta sin versión válida';
-        throw new Error(`No se pudo obtener la versión viva de WA Web (${detail}).`);
+    try {
+        const { fetchLatestWaWebVersion } = await import('@whiskeysockets/baileys');
+        if (typeof fetchLatestWaWebVersion !== 'function') {
+            throw new Error('esta versión de Baileys no exporta fetchLatestWaWebVersion');
+        }
+        const live = await fetchLatestWaWebVersion({ timeout: 10000 });
+        if (!live || !Array.isArray(live.version) || live.isLatest === false) {
+            throw new Error(live?.error?.message || 'respuesta sin versión válida');
+        }
+        waVersionCache = { version: live.version, at: Date.now() };
+        waVersionFailures = 0;
+        waVersionBlockedUntil = 0;
+        currentWaVersion = live.version;
+        console.log(`🌐 Versión viva de WA Web: ${live.version.join('.')}`);
+        return live.version;
+    } catch (error) {
+        waVersionFailures += 1;
+        const cooldownMs = Math.min(60000 * 2 ** (waVersionFailures - 1), 30 * 60 * 1000);
+        waVersionBlockedUntil = Date.now() + cooldownMs;
+        currentWaVersion = waVersionCache.version || KNOWN_GOOD_WA_VERSION;
+        console.warn(`⚠️ No se pudo consultar la versión viva de WA Web (${error.message}). Se usará ${currentWaVersion.join('.')} y no se volverá a consultar durante ${Math.round(cooldownMs / 1000)} s.`);
+        return currentWaVersion;
     }
-    waVersionCache = { version: live.version, at: Date.now() };
-    console.log(`🌐 Versión viva de WA Web: ${live.version.join('.')}`);
-    return waVersionCache.version;
 }
 
 app.use(express.urlencoded({ extended: false }));
@@ -183,7 +221,7 @@ app.get('/api/qr', (req, res) => {
         qr: isSocketConnected ? null : latestQr,
         qrImage: isSocketConnected ? null : currentQrImage,
         loopPaused: consecutive405Count >= MAX_CONSECUTIVE_405,
-        waVersion: waVersionCache.version ? waVersionCache.version.join('.') : null
+        waVersion: currentWaVersion ? currentWaVersion.join('.') : null
     });
 });
 
@@ -526,15 +564,9 @@ async function startYuki() {
     }
 
     // Versión viva de WA Web: sin ella WhatsApp responde 405 antes de emitir el QR.
-    let version;
-    try {
-        version = await getWaVersion({ force: force405Refresh });
-        force405Refresh = false;
-    } catch (error) {
-        console.error(`❌ ${error.message} Se reintentará en 15 segundos sin abrir el socket.`);
-        scheduleReconnect(15000);
-        return;
-    }
+    const version = await getWaVersion({ force: force405Refresh });
+    force405Refresh = false;
+    console.log(`🔧 Iniciando socket con WA Web ${version.join('.')}`);
 
     const sock = makeWASocket({
         version,
