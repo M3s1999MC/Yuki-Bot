@@ -175,10 +175,10 @@ app.get('/qr', async (req, res) => {
             <p>Con el teléfono del número de Yuki, abre <strong>WhatsApp &gt; Dispositivos vinculados &gt; Vincular un dispositivo</strong> y escanea este código.</p>
             <img src="${currentQrImage}" alt="Código QR para vincular el número de Yuki con WhatsApp">
             <p class="note">Este QR vincula el número de Yuki al bot; no es un QR de contacto ni debe escanearse desde otros números.</p>
-            <p class="note">WhatsApp puede hacer caducar el código. Si ocurre, recarga esta página para consultar el nuevo código solicitado por WhatsApp.</p>
+            <p class="note">WhatsApp hace caducar el código cada pocos segundos. Esta página se recarga sola para mostrar el QR vigente.</p>
         `
         : `
-            <p class="note">No hay un código QR activo en este momento. Puedes intentar vincular usando un <strong>código de 8 caracteres</strong> aquí abajo o revisar los logs del servidor.</p>
+            <p class="note">No hay un código QR activo en este momento (la página se recarga sola cada 10 segundos). Puedes intentar vincular usando un <strong>código de 8 caracteres</strong> aquí abajo o revisar los logs del servidor.</p>
         `;
 
     const initialCodeHtml = lastPairingCode
@@ -252,6 +252,13 @@ form.addEventListener('submit', async (e) => {
     pairBtn.textContent = 'Generar código';
   }
 });
+
+// Recarga automática para mostrar el QR vigente, sin interrumpir si estás escribiendo el número.
+setInterval(() => {
+  if (document.activeElement === phoneInput || phoneInput.value) return;
+  if (pairBtn.disabled) return;
+  location.reload();
+}, 10000);
 </script>
 </body>
 </html>`);
@@ -422,13 +429,39 @@ function resetLoggedOutSession() {
 
 async function startYuki() {
     console.log('📂 Cargando sesión de Yuki...');
+
+    // Diagnóstico: qué versión de Baileys quedó realmente instalada.
+    try {
+        const pkgPath = path.join(__dirname, 'node_modules', '@whiskeysockets', 'baileys', 'package.json');
+        const pkg = JSON.parse(await fs.readFile(pkgPath, 'utf8'));
+        console.log('Baileys instalado:', pkg.version);
+    } catch (e) {
+        console.log('No pude leer la versión de Baileys instalada:', e.message);
+    }
+
     if (db.ready) {
         await db.ready;
         console.log('✅ Datos del bot conectados a Neon.');
     }
     await gachaDatabaseReady;
     const { state, saveCreds } = await loadAuthState();
-    const { default: makeWASocket, DisconnectReason, Browsers } = await import('@whiskeysockets/baileys');
+    const {
+        default: makeWASocket,
+        DisconnectReason,
+        Browsers,
+        fetchLatestBaileysVersion
+    } = await import('@whiskeysockets/baileys');
+
+    // Pide a WhatsApp la versión web vigente; si falla, Baileys usa la suya por defecto.
+    let waVersion;
+    try {
+        const latest = await fetchLatestBaileysVersion();
+        waVersion = latest.version;
+        console.log('Versión de WhatsApp Web:', waVersion.join('.'), latest.isLatest ? '(última)' : '(no se pudo confirmar la última)');
+    } catch (e) {
+        console.warn('⚠️ No se pudo obtener la versión de WhatsApp Web; se usa la versión por defecto de Baileys:', e.message);
+    }
+
     const hasRegisteredSession = Boolean(state.creds.registered && state.creds.me?.id);
     if (hasRegisteredSession) {
         console.log('✅ Se encontró una sesión de WhatsApp previamente vinculada.');
@@ -436,6 +469,7 @@ async function startYuki() {
         console.log('ℹ️ No hay una sesión vinculada guardada. El primer QR debe escanearse una vez.');
     }
     const sock = makeWASocket({
+        ...(waVersion ? { version: waVersion } : {}),
         auth: state,
         logger: pino({ level: 'silent' }),
         browser: Browsers.macOS('Desktop'),
@@ -489,6 +523,7 @@ async function startYuki() {
             currentQrImage = null;
             activeSock = null;
             const statusCode = lastDisconnect?.error?.output?.statusCode;
+            console.log('Detalle del cierre:', lastDisconnect?.error?.message, JSON.stringify(lastDisconnect?.error?.output?.payload || {}));
             if (statusCode === DisconnectReason.loggedOut) {
                 console.warn('⚠️ WhatsApp revocó la sesión guardada. Limpiando solo la autenticación para solicitar un QR nuevo...');
                 resetLoggedOutSession();
