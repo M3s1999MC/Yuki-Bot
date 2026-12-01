@@ -139,13 +139,30 @@ function verifyQrAccess(req, res) {
     return false;
 }
 
-async function requestPairingCodeWithTimeout(cleanPhone) {
-    if (!activeSock || typeof activeSock.requestPairingCode !== 'function') {
-        throw new Error('El socket de WhatsApp aún no está listo. Espera unos segundos y vuelve a intentarlo.');
+async function ensureSocketForPairing() {
+    if (activeSock && typeof activeSock.requestPairingCode === 'function') {
+        return activeSock;
     }
 
+    consecutive405Count = 0;
+    await startYuki();
+
+    const deadline = Date.now() + 8000;
+    while (Date.now() < deadline) {
+        if (activeSock && typeof activeSock.requestPairingCode === 'function') {
+            return activeSock;
+        }
+        await sleep(250);
+    }
+
+    throw new Error('El socket de WhatsApp aún no está listo. Espera unos segundos y vuelve a intentarlo.');
+}
+
+async function requestPairingCodeWithTimeout(cleanPhone) {
+    const sock = await ensureSocketForPairing();
+
     const code = await Promise.race([
-        activeSock.requestPairingCode(cleanPhone),
+        sock.requestPairingCode(cleanPhone),
         new Promise((_, reject) =>
             setTimeout(
                 () =>
