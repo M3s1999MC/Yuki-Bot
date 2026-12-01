@@ -1,6 +1,24 @@
 const fs = require('fs');
 const path = require('path');
 
+let db = null;
+try {
+    db = require('../database/db');
+} catch {
+    try {
+        db = require('../db');
+    } catch {
+        db = null;
+    }
+}
+
+const CHANNELS_FOOTER = `
+━━━━━━━━━━ 🌸 ━━━━━━━━━━
+🍡 Mi canal oficial:
+https://whatsapp.com/channel/0029Vb9AOpk9WtC12RHEEj0Y
+🍡 Canal que Yuki patrocina - Duvalin:
+https://whatsapp.com/channel/0029Vb92LdaCnA7rdqUbdw38`;
+
 function getSystemPanel(sock) {
     let version = '3.0';
     try {
@@ -59,42 +77,7 @@ function getSystemPanel(sock) {
     ].join('\n');
 }
 
-module.exports = {
-    name: 'yukimenu',
-    aliases: ['yukihelp', 'yukiayuda', 'yukicommands'],
-    category: 'general',
-    description: 'Envía primero la nota de video PTV y luego muestra el menú principal con imagen.',
-
-    async execute(sock, m, args) {
-    if (m.isProcessed) return;
-    m.isProcessed = true;
-
-    const jid = m.key.remoteJid;
-    const mentionJid = m.key.participant || m.key.remoteJid;
-    const userTag = mentionJid.split('@')[0];
-    const systemPanel = getSystemPanel(sock);
-
-    const menuHeader = `🌸 ˚୨୧⋆｡˚ ⋆ YUKI ⋆ ˚｡⋆୨୧˚ 🌸
-¿Holaaa? ¿Eres tú, @${userTag}? ¡Qué alegría verte!
-
-Soy Orihime, y este es mi cuadernito de
-comandos. Si te pierdes, dime y yo te ayudo,
-¿sí? No me dejes solita, ¿vale?
-
-✿ Hecha con amor por: InKra Studios
-✿ Mi casita: Yuki
-✿ Comandos: 362
-${systemPanel}
-✿ Patrocinamos con amor a: Duvalin 🌸
-
-🍡 Mi canal oficial:
-https://whatsapp.com/channel/0029Vb9AOpk9WtC12RHEEj0Y
-🍡 Canal que patrocinamos con amor:
-https://whatsapp.com/channel/0029Vb92LdaCnA7rdqUbdw38
-
-━━━━━━━━━━ 🌸 ━━━━━━━━━━\n`;
-
-        const menuBody = `🍡 *Si quieres conocerme mejor - Perfil*
+const SECTION_PERFIL = `🍡 *Si quieres conocerme mejor - Perfil*
 ✦ !profile / !perfil
 ♡ Mira tu perfil, ¡yo lo hice con amor!
 ✦ !level / !lvl
@@ -130,9 +113,9 @@ https://whatsapp.com/channel/0029Vb92LdaCnA7rdqUbdw38
 ✦ !setmusica / !setcancion / !setmusic
 ♡ Tu cancioncita
 ✦ !setpfp
-♡ Tu fotito de perfil
+♡ Tu fotito de perfil`;
 
-🍡 Para reírnos un ratito - Random
+const SECTION_RANDOM = `🍡 Para reírnos un ratito - Random
 ✦ !8ball / !pregunta / !duda
 ♡ Pregúntame sí o no
 ✦ !chiste / !joke
@@ -166,9 +149,9 @@ https://whatsapp.com/channel/0029Vb92LdaCnA7rdqUbdw38
 ✦ !cantar / !letra
 ♡ Te canto un versito
 ✦ !ship
-♡ ¿Hacen buena pareja? Yo los shipeo
+♡ ¿Hacen buena pareja? Yo los shipeo`;
 
-🍡 Dinámicas y retos del chat
+const SECTION_DINAMICAS = `🍡 Dinámicas y retos del chat
 ✦ !moodgrupo / !ambiente / !termometro
 ♡ Detecta el ambiente o mood reciente del grupo
 ✦ !corte / !clipchat
@@ -182,15 +165,15 @@ https://whatsapp.com/channel/0029Vb92LdaCnA7rdqUbdw38
 ✦ !reto / !verdadoreto
 ♡ Saca una verdad o un reto rápido para animar el chat
 ✦ !chisme / !boladecristal
-♡ Lanza una predicción chistosa sobre lo que pasará en el chat
+♡ Lanza una predicción chistosa sobre lo que pasará en el chat`;
 
-🍡 Juegos rápidos en grupo
+const SECTION_JUEGOS_RAPIDOS = `🍡 Juegos rápidos en grupo
 ✦ !quien / !voto
 ♡ Lanza una votación rápida de etiqueta o pregunta en el grupo
 ✦ !pista / !adivina
-♡ Lanza una adivinanza rápida en el grupo; el primero en acertar gana
+♡ Lanza una adivinanza rápida en el grupo; el primero en acertar gana`;
 
-🍡 Para cuidar tu grupito - Grupo
+const SECTION_GRUPO = `🍡 Para cuidar tu grupito - Grupo
 ✦ !promote / !promover / !admin
 ♡ Te ayudo a poner admins
 ✦ !demote / !degradar
@@ -280,9 +263,9 @@ https://whatsapp.com/channel/0029Vb92LdaCnA7rdqUbdw38
 ✦ !unvetar / !perdonar
 ♡ Ya puede volver
 ✦ !vetar / !banpermanente
-♡ Lo saco y no lo dejo volver
+♡ Lo saco y no lo dejo volver`;
 
-🍡 Mis moneditas - Economía
+const SECTION_ECONOMIA = `🍡 Mis moneditas - Economía
 ✦ !afk / !ausente
 ♡ ¿Te vas? ¡Te extrañaré!
 ✦ !balance / !bal / !saldo
@@ -388,9 +371,9 @@ https://whatsapp.com/channel/0029Vb92LdaCnA7rdqUbdw38
 ✦ !economyinfo / !einfo
 ♡ Tu info de economía
 ✦ !economy
-♡ Todo mi sistema de economía
+♡ Todo mi sistema de economía`;
 
-🍡 Mi colección, mi tesoro - Gacha
+const SECTION_GACHA = `🍡 Mi colección, mi tesoro - Gacha
 ✦ !roll / !rw / !rollwaifu / !waifu
 ♡ ¡Tira! ¡Ojalá te salga yo!
 ✦ !rollcatalog / !catalogoroll
@@ -558,9 +541,9 @@ https://whatsapp.com/channel/0029Vb92LdaCnA7rdqUbdw38
 ✦ !misdragones
 ♡ Tus dragoncitos
 ✦ !ticketdragon
-♡ Ticket Dragón
+♡ Ticket Dragón`;
 
-🍡 Para bajar cositas - Descargas
+const SECTION_DESCARGAS = `🍡 Para bajar cositas - Descargas
 ✦ !pinterest / !pin / !pinsearch
 ♡ Busca en Pinterest
 ✦ !tiktoksearch / !ttsearch
@@ -578,9 +561,9 @@ https://whatsapp.com/channel/0029Vb92LdaCnA7rdqUbdw38
 ✦ !tiktokmp3 / !ttmp3 / !tiktokaudio
 ♡ Audio de TikTok
 ✦ !twitter / !x / !xdl
-♡ Descarga de X
+♡ Descarga de X`;
 
-🍡 Para hacer stickers bonitos - Stickers
+const SECTION_STICKERS = `🍡 Para hacer stickers bonitos - Stickers
 ✦ !sticker / !s
 ♡ Haz tu sticker
 ✦ !sa / !saudio
@@ -612,9 +595,9 @@ https://whatsapp.com/channel/0029Vb92LdaCnA7rdqUbdw38
 ✦ !take / !robar
 ♡ Cambia pack y autor de otro
 ✦ !toimg / !aimagen / !tovideo
-♡ Sticker a imagen
+♡ Sticker a imagen`;
 
-🍡 Mis ayuditas - Utilidades
+const SECTION_UTILIDADES = `🍡 Mis ayuditas - Utilidades
 ✦ !chatgpt / !ia
 ♡ Pregúntame lo que sea
 ✦ !getpic / !pfp
@@ -642,9 +625,9 @@ https://whatsapp.com/channel/0029Vb92LdaCnA7rdqUbdw38
 ✦ !calc / !calcular
 ♡ Calculo por ti
 ✦ !encuesta / !poll
-♡ Hago una encuestita
+♡ Hago una encuestita`;
 
-🍡 Si quieres tu propio Yuki - Sub-Bot
+const SECTION_SUBBOT = `🍡 Si quieres tu propio Yuki - Sub-Bot
 ✦ !serbot / !jadibot / !subbot / !code
 ♡ ¡Llévame contigo!
 ✦ !misubbot / !mivinculo / !mibot
@@ -680,9 +663,9 @@ https://whatsapp.com/channel/0029Vb92LdaCnA7rdqUbdw38
 ✦ !setusername
 ♡ Cambia mi usuario
 ✦ !setstatus
-♡ Cambia mi estado
+♡ Cambia mi estado`;
 
-🍡 General
+const SECTION_GENERAL = `🍡 General
 ✦ !afk / !ausente
 ♡ Me dices que te vas
 ✦ !ping / !p
@@ -698,11 +681,17 @@ https://whatsapp.com/channel/0029Vb92LdaCnA7rdqUbdw38
 ✦ !suggest / !sug / !report
 ♡ Mándale un mensajito a mis dueños
 ✦ !pruebacolor
-♡ Prueba mis colorcitos
+♡ Prueba mis colorcitos`;
 
-🍡 Otros secretitos
+const SECTION_OTROS_SECRETITOS = `🍡 Otros secretitos
+✦ !autolearn / !autoaprendizaje
+♡ Mi aprendizaje automático
+✦ !cmdtoggle / !togglecmd
+♡ Prende o apaga un comando
 ✦ !gitpull / !gitsync
 ♡ Actualiza mi código
+✦ !botones / !btn
+♡ Ejemplito de botones
 ✦ !setprimary / !botprincipal
 ♡ ¿Qué bot responde?
 ✦ !delprimary / !quitarprimary
@@ -713,18 +702,28 @@ https://whatsapp.com/channel/0029Vb92LdaCnA7rdqUbdw38
 ♡ Limpio cachés y quito el lag
 ✦ !revoke / !restablecer
 ♡ Restablezco el link del grupo
+✦ !apistatus / !apis
+♡ ¿Mis APIs están bien?
+✦ !dlp / !ytdlp / !apidl
+♡ Prueba de descarga
 ✦ !minar / !mine / !mina
 ♡ ¡Vamos a la mina!
 ✦ !minerales / !mochila / !inventario
 ♡ Tus mineralitos
 ✦ !venderminerales / !vendermin
 ♡ Vende tus minerales
+✦ !suerte / !luck / !gachaluck
+♡ ¿Tienes suerte hoy?
+✦ !mistralstatus / !mistral
+♡ ¿Mistral está bien?
+✦ !iastatus / !apisia
+♡ ¿Mis IAs están bien?
 ✦ !setpic / !setavatar
 ♡ Pon tu fotito
 ✦ !delpic / !delavatar
-♡ Borra tu fotito
+♡ Borra tu fotito`;
 
-🍡 Para abrazarnos - Reacciones
+const SECTION_REACCIONES = `🍡 Para abrazarnos - Reacciones
 ✦ !cookie / !galleta
 ♡ Te doy una galletita
 ✦ !cuddle / !acurrucar
@@ -854,9 +853,245 @@ https://whatsapp.com/channel/0029Vb92LdaCnA7rdqUbdw38
 ✦ !think / !pensar
 ♡ Déjame pensar en ti
 ✦ !yawn / !bostezar
-♡ Tengo sueñito
+♡ Tengo sueñito`;
 
-━━━━━━━━━━ 🌸 ━━━━━━━━━━
+const MENU_SECTIONS = [
+    {
+        id: 'perfil',
+        label: 'perfil',
+        aliases: ['perfil', 'conocerme', 'cuenta', 'matrimonio', 'boda'],
+        content: SECTION_PERFIL
+    },
+    {
+        id: 'random',
+        label: 'random',
+        aliases: ['random', 'reirnos', 'bromas', 'chistes', 'suerte'],
+        content: SECTION_RANDOM
+    },
+    {
+        id: 'dinamicas',
+        label: 'dinamicas',
+        aliases: ['dinamicas', 'dinamica', 'retos', 'reto', 'chat', 'ambiente', 'mood'],
+        content: SECTION_DINAMICAS
+    },
+    {
+        id: 'juegos_rapidos',
+        label: 'juegos rapidos',
+        aliases: ['juegos rapidos', 'juegos', 'rapidos', 'voto', 'adivina', 'pista'],
+        content: SECTION_JUEGOS_RAPIDOS
+    },
+    {
+        id: 'grupo',
+        label: 'grupo',
+        aliases: ['grupo', 'grupito', 'admin', 'moderacion', 'bienvenida', 'despedida'],
+        content: SECTION_GRUPO
+    },
+    {
+        id: 'economia',
+        label: 'economia',
+        aliases: ['economia', 'moneditas', 'monedas', 'banco', 'trabajos', 'tienda', 'negocios'],
+        content: SECTION_ECONOMIA
+    },
+    {
+        id: 'gacha',
+        label: 'gacha',
+        aliases: ['gacha', 'coleccion', 'tesoro', 'waifus', 'harem', 'pokemon', 'brawlstars', 'dragon'],
+        content: SECTION_GACHA
+    },
+    {
+        id: 'descargas',
+        label: 'descargas',
+        aliases: ['descargas', 'descargar', 'bajar', 'dl', 'youtube', 'tiktok', 'instagram'],
+        content: SECTION_DESCARGAS
+    },
+    {
+        id: 'stickers',
+        label: 'stickers',
+        aliases: ['stickers', 'sticker', 's', 'brat', 'emojimix', 'qc'],
+        content: SECTION_STICKERS
+    },
+    {
+        id: 'utilidades',
+        label: 'utilidades',
+        aliases: ['utilidades', 'ayuditas', 'util', 'ia', 'chatgpt', 'clima', 'traducir', 'calc'],
+        content: SECTION_UTILIDADES
+    },
+    {
+        id: 'subbot',
+        label: 'subbot',
+        aliases: ['subbot', 'sub-bot', 'sub bot', 'jadibot', 'serbot', 'propio yuki'],
+        content: SECTION_SUBBOT
+    },
+    {
+        id: 'general',
+        label: 'general',
+        aliases: ['general', 'info', 'ping', 'estado'],
+        content: SECTION_GENERAL
+    },
+    {
+        id: 'otros_secretitos',
+        label: 'secretitos',
+        aliases: ['secretitos', 'secretos', 'secreto', 'otros secretitos', 'otros', 'otro', 'minar', 'minerales'],
+        content: SECTION_OTROS_SECRETITOS
+    },
+    {
+        id: 'reacciones',
+        label: 'reacciones',
+        aliases: ['reacciones', 'reaccion', 'abrazarnos', 'abrazo', 'beso'],
+        content: SECTION_REACCIONES
+    }
+];
+
+function normalizeText(value = '') {
+    return String(value || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9\s-]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+function findMenuSection(query = '') {
+    const clean = normalizeText(query);
+    if (!clean) return null;
+
+    for (const sec of MENU_SECTIONS) {
+        const candidates = [sec.id, sec.label, ...(sec.aliases || [])].map(normalizeText);
+        if (candidates.includes(clean)) return sec;
+    }
+
+    for (const sec of MENU_SECTIONS) {
+        const candidates = [sec.id, sec.label, ...(sec.aliases || [])].map(normalizeText);
+        if (candidates.some(c => c.includes(clean) || clean.includes(c))) return sec;
+    }
+
+    return null;
+}
+
+async function resolveActivePrefix(jid) {
+    if (!jid || !jid.endsWith('@g.us') || !db) return '!';
+    try {
+        if (typeof db.getSafeGroup === 'function') {
+            const group = await new Promise((resolve) => {
+                db.getSafeGroup(jid, (err, row) => resolve(err ? null : row));
+            });
+            const p = String(group?.prefix || '').trim();
+            if (p) return p;
+        }
+    } catch {}
+    return '!';
+}
+
+function applyPrefixToSection(text, prefix = '!') {
+    if (!prefix || prefix === '!') return text;
+    return text.replace(/(^|[\s✦])!/g, `$1${prefix}`);
+}
+
+function formatSectionsHelpText(activePrefix = '!', invalidQuery = '') {
+    const header = invalidQuery
+        ? `🤔 No encontré la sección *"${invalidQuery}"*.\nAquí tienes las secciones existentes y sus variantes:`
+        : `🌸 *Secciones disponibles en mi cuadernito:*`;
+
+    const list = MENU_SECTIONS.map((s) => {
+        const variants = Array.from(new Set([s.label, ...(s.aliases || [])])).join(', ');
+        return `• *${s.label}* → _variantes:_ ${variants}`;
+    }).join('\n');
+
+    return `${header}\n\n${list}\n\n💡 Ejemplo: *${activePrefix}yukimenu secretitos*`;
+}
+
+async function sendOptionalPtv(sock, jid, m) {
+    const videoPath = path.join(process.cwd(), 'media', 'PTV_update01.mp4');
+    if (!fs.existsSync(videoPath)) {
+        console.warn('⚠️ No se encontró el archivo media/PTV_update01.mp4 para el PTV');
+        return;
+    }
+    const videoBuffer = await fs.promises.readFile(videoPath);
+    await sock.sendMessage(jid, {
+        video: videoBuffer,
+        ptv: true
+    }, { quoted: m });
+}
+
+module.exports = {
+    name: 'yukimenu',
+    aliases: ['yukihelp', 'yukiayuda', 'yukicommands'],
+    category: 'general',
+    description: 'Envía primero el PTV y muestra el menú completo, una sección directa o la ayuda de secciones.',
+    getSectionsListText: (prefix = '!') => formatSectionsHelpText(prefix, ''),
+
+    async execute(sock, m, args) {
+        if (m.isProcessed) return;
+        m.isProcessed = true;
+
+        const jid = m.key.remoteJid;
+        const mentionJid = m.key.participant || m.key.remoteJid;
+        const userTag = mentionJid.split('@')[0];
+        const query = Array.isArray(args) ? args.join(' ').trim() : '';
+        const activePrefix = await resolveActivePrefix(jid);
+
+        try {
+            if (query) {
+                const section = findMenuSection(query);
+
+                if (!section) {
+                    await sock.sendMessage(
+                        jid,
+                        { text: formatSectionsHelpText(activePrefix, query) },
+                        { quoted: m }
+                    );
+                    return;
+                }
+
+                await sendOptionalPtv(sock, jid, m);
+                const sectionText = `${applyPrefixToSection(section.content, activePrefix)}\n${CHANNELS_FOOTER}`;
+                await sock.sendMessage(
+                    jid,
+                    { text: sectionText },
+                    { quoted: m }
+                );
+                return;
+            }
+
+            const systemPanel = getSystemPanel(sock);
+
+            const menuHeader = `🌸 ˚୨୧⋆｡˚ ⋆ YUKI ⋆ ˚｡⋆୨୧˚ 🌸
+¿Holaaa? ¿Eres tú, @${userTag}? ¡Qué alegría verte!
+
+Soy Orihime, y este es mi cuadernito de
+comandos. Si te pierdes, dime y yo te ayudo,
+¿sí? No me dejes solita, ¿vale?
+
+✿ Hecha con amor por: InKra Studios
+✿ Mi casita: Yuki
+✿ Comandos: 362
+${systemPanel}
+✿ Patrocinamos con amor a: Duvalin 🌸
+
+🍡 Mi canal oficial:
+https://whatsapp.com/channel/0029Vb9AOpk9WtC12RHEEj0Y
+🍡 Canal que patrocinamos con amor:
+https://whatsapp.com/channel/0029Vb92LdaCnA7rdqUbdw38
+
+━━━━━━━━━━ 🌸 ━━━━━━━━━━\n`;
+
+            const menuBody = [
+                SECTION_PERFIL,
+                SECTION_RANDOM,
+                SECTION_DINAMICAS,
+                SECTION_JUEGOS_RAPIDOS,
+                SECTION_GRUPO,
+                SECTION_ECONOMIA,
+                SECTION_GACHA,
+                SECTION_DESCARGAS,
+                SECTION_STICKERS,
+                SECTION_UTILIDADES,
+                SECTION_SUBBOT,
+                SECTION_GENERAL,
+                SECTION_OTROS_SECRETITOS,
+                SECTION_REACCIONES
+            ].join('\n\n') + `\n\n━━━━━━━━━━ 🌸 ━━━━━━━━━━
 Gracias por estar aquí conmigo...
 No te vayas, ¿sí? Te quiero mucho, de verdad.
 - Orihime 🌸
@@ -865,38 +1100,22 @@ No te vayas, ¿sí? Te quiero mucho, de verdad.
 https://whatsapp.com/channel/0029Vb9AOpk9WtC12RHEEj0Y
 🍡 Canal que Yuki patrocina - Duvalin:
 https://whatsapp.com/channel/0029Vb92LdaCnA7rdqUbdw38`;
-        
-const fullMenuText = menuHeader + menuBody;
 
-        try {
-            // 1. Primero enviar el video en nota circular (PTV)
-            const videoPath = path.join(process.cwd(), 'media', 'PTV_update01.mp4');
+            const fullMenuText = menuHeader + menuBody;
 
-            if (fs.existsSync(videoPath)) {
-                const videoBuffer = await fs.promises.readFile(videoPath);
-                await sock.sendMessage(jid, {
-                    video: videoBuffer,
-                    ptv: true
-                }, { quoted: m });
-            } else {
-                console.warn('⚠️ No se encontró el archivo media/Orihime edit.mp4 para el PTV');
-            }
+            await sendOptionalPtv(sock, jid, m);
 
-            // 2. Después enviar el menú con imagen (Asegúrate de tener la imagen en media/menu.jpg o cámbiale el nombre)
-            const imagePath = path.join(process.cwd(), 'media', 'banner.png'); // Cambia por tu imagen del menú
-
+            const imagePath = path.join(process.cwd(), 'media', 'banner.png');
             if (fs.existsSync(imagePath)) {
                 const imageBuffer = await fs.promises.readFile(imagePath);
                 await sock.sendMessage(jid, {
-    image: imageBuffer,
-    caption: fullMenuText,
-    mentions: [mentionJid]
-}, { quoted: m });
+                    image: imageBuffer,
+                    caption: fullMenuText,
+                    mentions: [mentionJid]
+                }, { quoted: m });
             } else {
-                // Si no hay imagen, manda solo el texto de respaldo
                 await sock.sendMessage(jid, { text: fullMenuText }, { quoted: m });
             }
-
         } catch (error) {
             console.error('Error en el comando menu:', error.message);
         }
