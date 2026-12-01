@@ -38,6 +38,33 @@ let authResetPromise;
 let consecutive405Count = 0;
 const MAX_CONSECUTIVE_405 = 3;
 
+// --- Versión viva de WhatsApp Web (fix del 405 "client too old") -------------
+// WhatsApp rechaza con 405 las versiones antiguas antes de emitir el QR.
+// fetchLatestBaileysVersion() lee un JSON de GitHub que puede quedar atrasado,
+// así que se consulta la build real en web.whatsapp.com y se pasa como `version`.
+const WA_VERSION_TTL_MS = 6 * 60 * 60 * 1000;
+const RECONNECT_DELAYS_405 = [5000, 15000];
+let waVersionCache = { version: null, at: 0 };
+let force405Refresh = false;
+
+async function getWaVersion({ force = false } = {}) {
+    if (!force && waVersionCache.version && Date.now() - waVersionCache.at < WA_VERSION_TTL_MS) {
+        return waVersionCache.version;
+    }
+    const { fetchLatestWaWebVersion } = await import('@whiskeysockets/baileys');
+    if (typeof fetchLatestWaWebVersion !== 'function') {
+        throw new Error('Esta versión de Baileys no exporta fetchLatestWaWebVersion; actualiza a 7.0.0-rc14 o superior.');
+    }
+    const live = await fetchLatestWaWebVersion({ timeout: 10000 });
+    if (!live || !Array.isArray(live.version) || live.isLatest === false) {
+        const detail = live?.error?.message || 'respuesta sin versión válida';
+        throw new Error(`No se pudo obtener la versión viva de WA Web (${detail}).`);
+    }
+    waVersionCache = { version: live.version, at: Date.now() };
+    console.log(`🌐 Versión viva de WA Web: ${live.version.join('.')}`);
+    return waVersionCache.version;
+}
+
 app.use(express.urlencoded({ extended: false }));
 app.use(express.json());
 
@@ -155,8 +182,27 @@ app.get('/api/qr', (req, res) => {
         connected: isSocketConnected,
         qr: isSocketConnected ? null : latestQr,
         qrImage: isSocketConnected ? null : currentQrImage,
-        loopPaused: consecutive405Count >= MAX_CONSECUTIVE_405
+        loopPaused: consecutive405Count >= MAX_CONSECUTIVE_405,
+        waVersion: waVersionCache.version ? waVersionCache.version.join('.') : null
     });
+});
+
+// Reanuda la vinculación tras la pausa del bucle 405 (refresca la versión de WA Web).
+app.post('/api/qr/retry', (req, res) => {
+    if (!verifyQrAccess(req, res)) return;
+    res.set('Cache-Control', 'no-store');
+    if (isSocketConnected) {
+        return res.json({ ok: true, message: 'Ya está conectada.' });
+    }
+    consecutive405Count = 0;
+    force405Refresh = true;
+    if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+    }
+    console.log('🔁 Reintento manual de vinculación solicitado desde /qr.');
+    scheduleReconnect(500);
+    res.json({ ok: true, message: 'Reintentando conexión con la versión actual de WA Web.' });
 });
 
 app.get('/qr', async (req, res) => {
@@ -209,6 +255,16 @@ app.get('/qr', async (req, res) => {
       font-size: 13px;
       line-height: 1.5;
     }
+    .retry-btn {
+      margin-top: 12px;
+      padding: 10px 18px;
+      border: 0;
+      border-radius: 10px;
+      background: #25d366;
+      color: #0f1117;
+      font-weight: 600;
+      cursor: pointer;
+    }
   </style>
 </head>
 <body>
@@ -217,6 +273,8 @@ app.get('/qr', async (req, res) => {
     <p id="status" class="muted">Esperando código QR de WhatsApp...</p>
 
     <img id="qr-img" class="qr-img" alt="Código QR de WhatsApp" style="display:none;" />
+
+    <button id="retry-btn" class="retry-btn" style="display:none;">Reintentar conexión</button>
 
     <p class="muted" style="margin-top:16px;">
       WhatsApp &rarr; Dispositivos vinculados &rarr; Vincular un dispositivo
@@ -227,15 +285,29 @@ app.get('/qr', async (req, res) => {
     const params = new URLSearchParams(window.location.search);
     const token = params.get("token") || "";
     const apiUrl = \`/api/qr\${token ? \`?token=\${encodeURIComponent(token)}\` : ""}\`;
+    const retryUrl = \`/api/qr/retry\${token ? \`?token=\${encodeURIComponent(token)}\` : ""}\`;
+
+    document.getElementById("retry-btn").addEventListener("click", async () => {
+      const statusEl = document.getElementById("status");
+      try {
+        const res = await fetch(retryUrl, { method: "POST", cache: "no-store" });
+        const data = await res.json().catch(() => ({}));
+        statusEl.textContent = data.message || "Reintentando conexión...";
+      } catch {
+        statusEl.textContent = "No se pudo solicitar el reintento.";
+      }
+    });
 
     async function refreshStatus() {
       const statusEl = document.getElementById("status");
       const qrImgEl = document.getElementById("qr-img");
+      const retryEl = document.getElementById("retry-btn");
 
       try {
         const res = await fetch(apiUrl, { cache: "no-store" });
         if (res.status === 401) {
           qrImgEl.style.display = "none";
+          retryEl.style.display = "none";
           statusEl.textContent = "Falta o es incorrecto el token en la URL (?token=...) o autenticación.";
           return;
         }
@@ -244,6 +316,7 @@ app.get('/qr', async (req, res) => {
 
         if (data.connected) {
           qrImgEl.style.display = "none";
+          retryEl.style.display = "none";
           statusEl.textContent = "Conectado a WhatsApp. Ya puedes cerrar esta página.";
           return;
         }
@@ -251,11 +324,13 @@ app.get('/qr', async (req, res) => {
         if (data.qrImage) {
           qrImgEl.src = data.qrImage;
           qrImgEl.style.display = "block";
+          retryEl.style.display = "none";
           statusEl.textContent = "Escanea este código QR con el teléfono del número de Yuki.";
         } else {
           qrImgEl.style.display = "none";
+          retryEl.style.display = data.loopPaused ? "inline-block" : "none";
           statusEl.textContent = data.loopPaused
-            ? "WhatsApp cerró el socket con código 405 y se pausó el bucle de reconexión. Revisa los logs del servidor."
+            ? "WhatsApp cerró el socket con código 405 y se pausó el bucle de reconexión. Revisa los logs del servidor o pulsa Reintentar."
             : "No hay un código QR activo todavía. Consultando automáticamente...";
         }
       } catch {
@@ -404,7 +479,7 @@ async function loadAuthState() {
     }
 }
 
-function scheduleReconnect() {
+function scheduleReconnect(delayMs = 4000) {
     if (reconnectTimer) return;
     reconnectTimer = setTimeout(() => {
         reconnectTimer = null;
@@ -412,7 +487,7 @@ function scheduleReconnect() {
             console.error('❌ No se pudo restablecer la conexión de Yuki:', error.message);
             scheduleReconnect();
         });
-    }, 4000);
+    }, delayMs);
 }
 
 function resetLoggedOutSession() {
@@ -449,7 +524,20 @@ async function startYuki() {
     } else {
         console.log('ℹ️ No hay una sesión vinculada guardada. El primer QR debe escanearse una vez.');
     }
+
+    // Versión viva de WA Web: sin ella WhatsApp responde 405 antes de emitir el QR.
+    let version;
+    try {
+        version = await getWaVersion({ force: force405Refresh });
+        force405Refresh = false;
+    } catch (error) {
+        console.error(`❌ ${error.message} Se reintentará en 15 segundos sin abrir el socket.`);
+        scheduleReconnect(15000);
+        return;
+    }
+
     const sock = makeWASocket({
+        version,
         auth: state,
         logger: pino({ level: 'silent' }),
         browser: Browsers.ubuntu('Chrome'),
@@ -475,6 +563,7 @@ async function startYuki() {
     sock.ev.on('connection.update', async (update) => {
         const { connection, lastDisconnect, qr } = update;
         if (qr) {
+            consecutive405Count = 0;
             latestQr = qr;
             if (hasRegisteredSession) {
                 currentQr = null;
@@ -515,12 +604,20 @@ async function startYuki() {
                 console.error('❌ WhatsApp reemplazó esta conexión (código 440). Detén cualquier otra instancia de Yuki que use esta misma sesión y reinicia este servicio. Se pausó la reconexión automática para evitar un bucle.');
                 return;
             }
+            if (statusCode === 405) {
+                // Un 405 suele indicar versión de WA Web rechazada: renovarla en el próximo intento.
+                force405Refresh = true;
+            }
             if (!hasRegisteredSession && statusCode === 405) {
                 consecutive405Count += 1;
                 if (consecutive405Count >= MAX_CONSECUTIVE_405) {
                     console.error(`⛔ Se detectaron ${consecutive405Count} cierres seguidos con Código 405 sin sesión vinculada. Se pausó el bucle de reconexión automática para que puedas intentar vincular desde /qr o revisar el entorno.`);
                     return;
                 }
+                const wait405 = RECONNECT_DELAYS_405[consecutive405Count - 1] ?? 15000;
+                console.log(`🔄 Conexión cerrada (Código: 405). Reconectando en ${wait405 / 1000} segundos con la versión de WA Web renovada...`);
+                scheduleReconnect(wait405);
+                return;
             } else if (statusCode !== 405) {
                 consecutive405Count = 0;
             }
