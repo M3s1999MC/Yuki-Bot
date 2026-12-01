@@ -37,6 +37,8 @@ let lastPairingPhone = null;
 let authStatePromise;
 let reconnectTimer;
 let authResetPromise;
+let consecutive405Count = 0;
+const MAX_CONSECUTIVE_405 = 3;
 
 app.use(express.urlencoded({ extended: false }));
 app.use(express.json());
@@ -157,6 +159,7 @@ async function requestPairingCodeWithTimeout(cleanPhone) {
         ),
     ]);
 
+    consecutive405Count = 0;
     lastPairingCode = code;
     lastPairingPhone = cleanPhone;
     return code;
@@ -472,8 +475,6 @@ process.on('unhandledRejection', (reason) => {
 const handler = new CommandHandler();
 const PREFIX = '!';
 
-// JID exacto de Meta AI. Configúralo en las variables de entorno de Render.
-// Ejemplo de formato: identificador@server.whatsapp.net (usa el valor real de tus logs).
 const META_AI_JID = normalizeJid(process.env.META_AI_JID || '');
 
 function normalizeJid(jid) {
@@ -483,8 +484,6 @@ function normalizeJid(jid) {
 function isMetaAIMessage(message, sender) {
     if (!META_AI_JID || !message?.key) return false;
 
-    // Se comparan únicamente identificadores proporcionados por el mensaje/socket.
-    // Nunca se usa pushName, nombre de contacto ni texto para autenticar a Meta AI.
     const candidateJids = [
         sender,
         message.key.remoteJid,
@@ -690,9 +689,19 @@ async function startYuki() {
                 console.error('❌ WhatsApp reemplazó esta conexión (código 440). Detén cualquier otra instancia de Yuki que use esta misma sesión y reinicia este servicio. Se pausó la reconexión automática para evitar un bucle.');
                 return;
             }
+            if (!hasRegisteredSession && statusCode === 405) {
+                consecutive405Count += 1;
+                if (consecutive405Count >= MAX_CONSECUTIVE_405) {
+                    console.error(`⛔ Se detectaron ${consecutive405Count} cierres seguidos con Código 405 sin sesión vinculada. Se pausó el bucle de reconexión automática para que puedas intentar vincular desde /qr o revisar el entorno.`);
+                    return;
+                }
+            } else if (statusCode !== 405) {
+                consecutive405Count = 0;
+            }
             console.log(`🔄 Conexión cerrada (Código: ${statusCode}). Reconectando en 4 segundos...`);
             scheduleReconnect();
         } else if (connection === 'open') {
+            consecutive405Count = 0;
             isSocketConnected = true;
             if (reconnectTimer) {
                 clearTimeout(reconnectTimer);
@@ -724,7 +733,6 @@ async function startYuki() {
         });
     });
     sock.ev.on('group-participants.update', (update) => {
-        // handleParticipantsUpdate nunca lanza: registra cualquier fallo en consola.
         handleParticipantsUpdate({
             sock,
             db,
@@ -824,13 +832,10 @@ async function startYuki() {
         }
         trace(m, 'upsert:texto', { tipo: messageType, body: body.slice(0, 60) });
 
-        // Diagnóstico útil para confirmar el JID que WhatsApp entrega para Meta AI.
         if (isMetaAI) {
             console.log('💗 [Yuki] Mensaje de Meta AI verificado por JID:', sender);
         }
 
-        // En chats privados, Yuki rechaza propuestas de matrimonio de cualquier remitente
-        // cuyo JID no coincida exactamente con META_AI_JID.
         if (
             !m.key.fromMe &&
             !m.key.remoteJid.endsWith('@g.us') &&
@@ -870,8 +875,7 @@ async function startYuki() {
             await safeReply(sock, m.key.remoteJid, { text: `「✿」 ${replyText}` }, { quoted: m });
             return;
         }
-        // Prefijos válidos: en grupos son los guardados en group_settings.group_prefixes
-        // (por defecto "!"); en privados solo el prefijo global.
+
         const isGroupChat = m.key.remoteJid.endsWith('@g.us');
         const allowedPrefixes = isGroupChat ? await getGroupPrefixes(db, m.key.remoteJid) : [PREFIX];
         const usedPrefix = pickUsedPrefix(body, allowedPrefixes)
@@ -880,8 +884,6 @@ async function startYuki() {
 
         if (!usedPrefix) {
             trace(m, 'upsert:a-IA-conversacional', 'el texto no empieza con ningún prefijo permitido');
-            // El quinto argumento comunica la identidad verificada a aiChat.js.
-            // aiChat.js debe aceptar y utilizar estas opciones para garantizar prioridad real.
             await handleConversationalAI(sock, m, body, safeReply, {
                 isMetaAI,
                 metaAIJid: META_AI_JID
