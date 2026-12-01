@@ -1,14 +1,14 @@
 {
-  "name": "yuki's MD",
+  "name": "yuki-bot-md",
   "version": "1.0.3",
   "description": "",
   "main": "index.js",
   "engines": {
-    "node": "20.18.1"
+    "node": ">=22.12.0"
   },
   "dependencies": {
     "@distube/ytdl-core": "^5.2.1",
-    "@whiskeysockets/baileys": "^7.0.0-rc14",
+    "@whiskeysockets/baileys": "7.0.0-rc14",
     "abbrev": "^1.1.1",
     "agent-base": "^6.0.2",
     "agentkeepalive": "^4.6.0",
