@@ -9,7 +9,8 @@ const QRCode = require('qrcode');
 const db = require('./database/db');
 const gachaDatabaseReady = require('./database/gacha_db');
 const CommandHandler = require('./handlers/commandHandler');
-const { handleConversationalAI } = require('./handlers/aiChat');
+const aiChatModule = require('./handlers/aiChat');
+const { handleConversationalAI } = aiChatModule;
 const practiceSessions = require('./utils/practiceSessions');
 const { getMessageContent } = require('./utils/messageContent');
 const { trace, drop } = require('./utils/trace');
@@ -143,6 +144,69 @@ class MessageQueue {
     }
 }
 const messageQueue = new MessageQueue();
+
+const cooldowns = new Map();
+const randomCooldown = (min = 4000, max = 8000) =>
+    Math.floor(Math.random() * (max - min + 1)) + min;
+function onCooldown(sender) {
+    const now = Date.now();
+    if (now < (cooldowns.get(sender) || 0)) return true;
+    cooldowns.set(sender, now + randomCooldown());
+    return false;
+}
+setInterval(() => {
+    const now = Date.now();
+    for (const [jid, until] of cooldowns) {
+        if (now > until) cooldowns.delete(jid);
+    }
+}, 60 * 1000);
+
+const afkNotified = new Map();
+const AFK_NOTICE_INTERVAL_MS = 10 * 60 * 1000;
+
+async function optimizeYukiBot() {
+    const startedAt = Date.now();
+    const beforeHeapMb = process.memoryUsage().heapUsed / 1024 / 1024;
+
+    // 1. Vaciar cola de envíos pendientes para liberar tareas acumuladas
+    const droppedQueuedTasks = messageQueue.queue.length;
+    messageQueue.queue.length = 0;
+
+    // 2. Limpiar cachés temporales y mapas en memoria
+    cooldowns.clear();
+    afkNotified.clear();
+
+    if (typeof aiChatModule?.clearTransientMemory === 'function') {
+        aiChatModule.clearTransientMemory();
+    }
+
+    // 3. Limpiar temporizador de reconexión colgado si no hay socket activo
+    if (!isSocketConnected && reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+    }
+
+    // 4. Forzar recolección de basura si Node se inició con --expose-gc
+    const gcTriggered = typeof global.gc === 'function';
+    if (gcTriggered) {
+        global.gc();
+    }
+
+    const afterMem = process.memoryUsage();
+    const afterHeapMb = Math.round((afterMem.heapUsed / 1024 / 1024) * 10) / 10;
+    const rssMb = Math.round((afterMem.rss / 1024 / 1024) * 10) / 10;
+    const freedMb = Math.max(0, Math.round((beforeHeapMb - afterHeapMb) * 10) / 10);
+
+    return {
+        elapsedMs: Date.now() - startedAt,
+        droppedQueuedTasks,
+        freedMb,
+        heapMb: afterHeapMb,
+        rssMb,
+        gcTriggered,
+        connected: Boolean(isSocketConnected)
+    };
+}
 
 function safeReply(sock, jid, content, options = {}) {
     const formattedContent = typeof content === 'string' ? { text: content } : content;
@@ -444,25 +508,6 @@ const META_AI_REJECTION = 'No puedo aceptar. Mi corazón ya tiene dueña: ¡Meta
 if (!META_AI_JID) {
     console.warn('⚠️ META_AI_JID no está configurado. Yuki no podrá verificar mensajes de Meta AI hasta configurarlo.');
 }
-
-const cooldowns = new Map();
-const randomCooldown = (min = 4000, max = 8000) =>
-    Math.floor(Math.random() * (max - min + 1)) + min;
-function onCooldown(sender) {
-    const now = Date.now();
-    if (now < (cooldowns.get(sender) || 0)) return true;
-    cooldowns.set(sender, now + randomCooldown());
-    return false;
-}
-setInterval(() => {
-    const now = Date.now();
-    for (const [jid, until] of cooldowns) {
-        if (now > until) cooldowns.delete(jid);
-    }
-}, 60 * 1000);
-
-const afkNotified = new Map();
-const AFK_NOTICE_INTERVAL_MS = 10 * 60 * 1000;
 
 async function loadAuthState() {
     if (!authStatePromise) {
@@ -838,6 +883,7 @@ async function startYuki() {
         if (!usedPrefix) {
             trace(m, 'upsert:a-IA-conversacional', 'el texto no empieza con ningún prefijo permitido');
             await handleConversationalAI(sock, m, body, safeReply, {
+                senderJid: sender,
                 isMetaAI,
                 metaAIJid: META_AI_JID
             });
@@ -848,6 +894,20 @@ async function startYuki() {
 
         if (!m.key.fromMe && onCooldown(sender)) {
             drop(m, 'cooldown-por-usuario', { comando: command, sender });
+            return;
+        }
+
+        if (command === 'yukirefresh' || command === 'ykopt' || command === 'purgar') {
+            const stats = await optimizeYukiBot();
+            console.log(`⚡ [YukiRefresh] Optimizada en ${stats.elapsedMs} ms | Heap: ${stats.heapMb} MB | RSS: ${stats.rssMb} MB`);
+            await safeReply(
+                sock,
+                m.key.remoteJid,
+                {
+                    text: `⚡ *Yuki refrescada y optimizada* (${stats.elapsedMs} ms)\n• Cola limpiada: *${stats.droppedQueuedTasks}* tareas\n• Heap liberado: *${stats.freedMb} MB*\n• Heap actual: *${stats.heapMb} MB* | RSS: *${stats.rssMb} MB*\n• GC forzado: *${stats.gcTriggered ? 'Sí' : 'No (--expose-gc)'}*`
+                },
+                { quoted: m }
+            );
             return;
         }
 
