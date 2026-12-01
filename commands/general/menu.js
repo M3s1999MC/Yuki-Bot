@@ -701,38 +701,24 @@ https://whatsapp.com/channel/0029Vb92LdaCnA7rdqUbdw38
 ♡ Prueba mis colorcitos
 
 🍡 Otros secretitos
-✦ !autolearn / !autoaprendizaje
-♡ Mi aprendizaje automático
-✦ !cmdtoggle / !togglecmd
-♡ Prende o apaga un comando
 ✦ !gitpull / !gitsync
 ♡ Actualiza mi código
-✦ !botones / !btn
-♡ Ejemplito de botones
 ✦ !setprimary / !botprincipal
 ♡ ¿Qué bot responde?
 ✦ !delprimary / !quitarprimary
 ♡ Quita el bot principal
 ✦ !resetsession / !fixsession
 ♡ Arreglo mi sesión
+✦ !yukirefresh / !ykopt / !purgar
+♡ Limpio cachés y quito el lag
 ✦ !revoke / !restablecer
 ♡ Restablezco el link del grupo
-✦ !apistatus / !apis
-♡ ¿Mis APIs están bien?
-✦ !dlp / !ytdlp / !apidl
-♡ Prueba de descarga
 ✦ !minar / !mine / !mina
 ♡ ¡Vamos a la mina!
 ✦ !minerales / !mochila / !inventario
 ♡ Tus mineralitos
 ✦ !venderminerales / !vendermin
 ♡ Vende tus minerales
-✦ !suerte / !luck / !gachaluck
-♡ ¿Tienes suerte hoy?
-✦ !mistralstatus / !mistral
-♡ ¿Mistral está bien?
-✦ !iastatus / !apisia
-♡ ¿Mis IAs están bien?
 ✦ !setpic / !setavatar
 ♡ Pon tu fotito
 ✦ !delpic / !delavatar
