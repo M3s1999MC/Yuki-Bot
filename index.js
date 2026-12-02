@@ -32,6 +32,11 @@ let latestQr = null;
 let currentQr = null;
 let currentQrImage = null;
 let isSocketConnected = false;
+// FIX (watchdog): momento de la última vez que el socket estuvo conectado
+let lastConnectedAt = Date.now();
+// FIX (watchdog): solo se vigila la conexión si ya hay una sesión vinculada
+// (así no reinicia el proceso mientras estás escaneando el QR por primera vez)
+let sessionLinked = false;
 let activeSock = null;
 let authStatePromise;
 let reconnectTimer;
@@ -213,7 +218,11 @@ function safeReply(sock, jid, content, options = {}) {
     return new Promise((resolve, reject) => {
         const accepted = messageQueue.add(async () => {
             try {
-                const result = await sock.sendMessage(jid, formattedContent, options);
+                // FIX: límite de 30 s por envío para que un sendMessage colgado no atasque toda la cola
+                const result = await Promise.race([
+                    sock.sendMessage(jid, formattedContent, options),
+                    new Promise((_, rej) => setTimeout(() => rej(new Error('sendMessage timeout 30s')), 30000))
+                ]);
                 resolve(result);
             } catch (err) {
                 reject(err);
@@ -273,9 +282,29 @@ app.get('/', (req, res) => {
     res.redirect(`/qr${query}`);
 });
 
+// FIX: /health ahora informa cuánto lleva desconectado el socket
 app.get('/health', (req, res) => {
-    res.status(200).json({ ok: true, connected: isSocketConnected });
+    res.status(200).json({
+        ok: true,
+        connected: isSocketConnected,
+        offlineSec: isSocketConnected ? 0 : Math.round((Date.now() - lastConnectedAt) / 1000)
+    });
 });
+
+// FIX (watchdog): si hay sesión vinculada y lleva más de 5 min sin conexión a WhatsApp,
+// se reinicia el proceso y Render lo vuelve a levantar solo.
+const WATCHDOG_MAX_OFFLINE_MS = 5 * 60 * 1000;
+setInterval(() => {
+    if (isSocketConnected) {
+        lastConnectedAt = Date.now();
+        return;
+    }
+    if (!sessionLinked) return;
+    if (Date.now() - lastConnectedAt > WATCHDOG_MAX_OFFLINE_MS) {
+        console.error('⛔ [Watchdog] Sin conexión a WhatsApp por más de 5 min. Reiniciando proceso.');
+        process.exit(1);
+    }
+}, 30 * 1000);
 
 app.get('/api/qr', (req, res) => {
     if (!verifyQrAccess(req, res)) return;
@@ -460,7 +489,8 @@ async function doSelfPing() {
         const timeout = setTimeout(() => controller.abort(), 10000);
         const res = await fetch(SELF_URL.replace(/\/$/, '') + '/health', { signal: controller.signal });
         clearTimeout(timeout);
-        console.log(`[Pinger] Yuki sigue viva. Status: ${res.status}`);
+        // FIX: ahora el log muestra si WhatsApp está realmente conectado
+        console.log(`[Pinger] status: ${res.status} | WhatsApp conectado: ${isSocketConnected}`);
     } catch (e) {
         console.log('[Pinger] Falló el ping: ' + (e.message || e));
     }
@@ -601,7 +631,9 @@ async function startYuki() {
     await gachaDatabaseReady;
     const { state, saveCreds } = await loadAuthState();
     const { default: makeWASocket, DisconnectReason, Browsers } = await import('@whiskeysockets/baileys');
-    const hasRegisteredSession = Boolean(state.creds.registered && state.creds.me?.id);
+    // FIX: antes exigía también state.creds.registered, que en el flujo por QR suele quedar en false
+    const hasRegisteredSession = Boolean(state.creds.me?.id);
+    sessionLinked = hasRegisteredSession;
     if (hasRegisteredSession) {
         console.log('✅ Se encontró una sesión de WhatsApp previamente vinculada.');
     } else {
@@ -674,6 +706,7 @@ async function startYuki() {
             const statusCode = lastDisconnect?.error?.output?.statusCode;
             if (statusCode === DisconnectReason.loggedOut) {
                 console.warn('⚠️ WhatsApp revocó la sesión guardada. Limpiando solo la autenticación para solicitar un QR nuevo...');
+                sessionLinked = false;
                 resetLoggedOutSession();
                 return;
             }
@@ -703,6 +736,7 @@ async function startYuki() {
         } else if (connection === 'open') {
             consecutive405Count = 0;
             isSocketConnected = true;
+            lastConnectedAt = Date.now();
             if (reconnectTimer) {
                 clearTimeout(reconnectTimer);
                 reconnectTimer = null;
@@ -710,7 +744,13 @@ async function startYuki() {
             latestQr = null;
             currentQr = null;
             currentQrImage = null;
-            console.log(`\n⚡ ¡YUKI ESTÁ ONLINE Y CONECTADA! Prefijo activo: ${PREFIX}\n`);
+            console.log(`\n🌸 °٩e★｡° * ¡YUKI EN LÍNEA! * °｡*٩e° 🌸
+🍡 *¡Lista y conectada en WhatsApp!* ✨
+
+✦ *Estado:* Online
+✦ *Prefijo:* ${PREFIX}
+──────────────── 🌸 ────────────────
+_Con cariño, Yuki_ 🌸\n`);
         }
     });
     let credentialSaveQueue = Promise.resolve();
@@ -768,6 +808,13 @@ async function startYuki() {
             .catch(e => console.error('Error recordGroupMessages:', e.message));
 
         for (const m of messages) {
+            // FIX: ignorar mensajes viejos (backlog que WhatsApp entrega al reconectar)
+            const msgTs = Number(m?.messageTimestamp?.low ?? m?.messageTimestamp ?? 0);
+            if (msgTs && Date.now() / 1000 - msgTs > 90) {
+                console.log(`⏭️ [upsert] mensaje viejo ignorado (${Math.round(Date.now() / 1000 - msgTs)}s de antigüedad)`);
+                continue;
+            }
+
             trace(m, 'upsert:recibido', { type, lote: messages.length, chat: m?.key?.remoteJid, fromMe: Boolean(m?.key?.fromMe) });
 
             if (!m?.message) {
@@ -836,6 +883,8 @@ async function startYuki() {
                 continue;
             }
             trace(m, 'upsert:texto', { tipo: messageType, body: body.slice(0, 60) });
+            // DIAGNÓSTICO (temporal): deja rastro de cada mensaje de texto recibido. Quítalo cuando encuentres el problema.
+            console.log(`💬 [msg] ${m.key.remoteJid.endsWith('@g.us') ? 'grupo' : 'privado'} | ${body.slice(0, 40)}`);
 
             if (isMetaAI) {
                 console.log('💗 [Yuki] Mensaje de Meta AI verificado por JID:', sender);
