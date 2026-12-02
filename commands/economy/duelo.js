@@ -10,9 +10,9 @@ module.exports = {
     async execute(sock, m, args) {
         const jid = m.key.remoteJid;
         const sender = getMessageSenderJid(m, sock);
-        
+
         // Obtener al usuario mencionado
-        const targetUser = m.message.extendedTextMessage?.contextInfo?.mentionedJid?.[0] || 
+        const targetUser = m.message.extendedTextMessage?.contextInfo?.mentionedJid?.[0] ||
                            (m.message.imageMessage?.contextInfo?.mentionedJid?.[0]);
 
         // Extraer el monto (último argumento o el que sea número válido)
@@ -20,47 +20,72 @@ module.exports = {
         const monto = parseInt(argMonto);
 
         if (!targetUser || isNaN(monto) || monto <= 0) {
-            return await sock.sendMessage(jid, { 
-                text: `「✿」 DUELO DE APUESTAS ⚔️\n\n` +
-                      `₊˚ˑ༄ Menciona a tu rival y define el monto a apostar.\n` +
-                      `❀ *Uso:* \`!duelo @usuario <cantidad>\`\n` +
-                      `❀ *Ejemplo:* \`!duelo @usuario 1000\` 🌸` 
+            return await sock.sendMessage(jid, {
+                text: `🌸 °٩e★｡° * ¡DUELO DE APUESTAS! * °｡*٩e° 🌸\n` +
+                      `🍡 *¡Menciona a tu rival y define el monto!* ✨\n\n` +
+                      `✦ *Uso:* \`!duelo @usuario <cantidad>\`\n` +
+                      `✦ *Ejemplo:* \`!duelo @usuario 1000\`\n` +
+                      `──────────────── 🌸 ────────────────\n` +
+                      `_Con cariño, Yuki_ 🌸`
             }, { quoted: m });
         }
 
         if (targetUser === sender) {
-            return await sock.sendMessage(jid, { 
-                text: `「✿」 DUELO INVÁLIDO 🥀\n\n₊˚ˑ༄ No puedes hacerte un duelo a ti mismo, tonto.` 
+            return await sock.sendMessage(jid, {
+                text: `🌸 °٩e★｡° * ¡DUELO INVÁLIDO! * °｡*٩e° 🌸\n` +
+                      `🍡 *¿Pelear contra ti mismo? Qué raro...* ✨\n\n` +
+                      `✦ *Motivo:* No puedes retarte a tu propia cuenta\n` +
+                      `──────────────── 🌸 ────────────────\n` +
+                      `_Con cariño, Yuki_ 🌸`
             }, { quoted: m });
         }
 
-        db.getSafeUser(sender, (err, userSender) => {
+        // FIX: este callback ahora es async (antes tenía "await" sin async -> SyntaxError)
+        db.getSafeUser(sender, async (err, userSender) => {
             if (err || !userSender) {
-                return sock.sendMessage(jid, { text: '「✿」 ERROR DE RED // No pude verificar tu cuenta. 🥀' }, { quoted: m });
+                return sock.sendMessage(jid, {
+                    text: `🌸 °٩e★｡° * ¡UPS, FALLÓ! * °｡*٩e° 🌸\n` +
+                          `🍡 *No pude revisar tu cuenta ahorita...* ✨\n\n` +
+                          `✦ *Estado:* Error de conexión\n` +
+                          `──────────────── 🌸 ────────────────\n` +
+                          `_Con cariño, Yuki_ 🌸`
+                }, { quoted: m });
             }
 
             const walletSender = Number(userSender.wallet) || 0;
 
             if (monto > walletSender) {
-                return await sock.sendMessage(jid, { 
-                    text: `「✿」 FONDOS INSUFICIENTES 🥀\n\n` +
-                          `₊˚ˑ༄ No tienes tantos Bolívares en tu billetera para este duelo.\n` +
-                          `❀ *Tu saldo:* \`$${walletSender.toLocaleString('es-CO')} Bolívares\` 📉` 
+                return await sock.sendMessage(jid, {
+                    text: `🌸 °٩e★｡° * ¡SIN FONDOS! * °｡*٩e° 🌸\n` +
+                          `🍡 *Te faltan Bolívares para entrarle a este duelo~* ✨\n\n` +
+                          `✦ *Tu saldo:* \`$${walletSender.toLocaleString('es-CO')} Bolívares\`\n` +
+                          `✦ *Apuesta:* \`$${monto.toLocaleString('es-CO')} Bolívares\`\n` +
+                          `──────────────── 🌸 ────────────────\n` +
+                          `_Con cariño, Yuki_ 🌸`
                 }, { quoted: m });
             }
 
             db.getSafeUser(targetUser, async (errTarget, userTarget) => {
                 if (errTarget || !userTarget) {
-                    return sock.sendMessage(jid, { text: '「✿」 ERROR DE RED // El rival no está registrado en el sistema. 🥀' }, { quoted: m });
+                    return sock.sendMessage(jid, {
+                        text: `🌸 °٩e★｡° * ¡SIN RIVAL! * °｡*٩e° 🌸\n` +
+                              `🍡 *Ese usuario no aparece en mi registro...* ✨\n\n` +
+                              `✦ *Estado:* Usuario no encontrado\n` +
+                              `──────────────── 🌸 ────────────────\n` +
+                              `_Con cariño, Yuki_ 🌸`
+                    }, { quoted: m });
                 }
 
                 const walletTarget = Number(userTarget.wallet) || 0;
 
                 if (monto > walletTarget) {
-                    return await sock.sendMessage(jid, { 
-                        text: `「✿」 RIVAL POBRE 🥀\n\n` +
-                          `₊˚ˑ༄ El usuario mencionado no tiene suficientes fondos para cubrir el reto.\n` +
-                          `❀ *Su billetera:* \`$${walletTarget.toLocaleString('es-CO')} Bolívares\` 📉` 
+                    return await sock.sendMessage(jid, {
+                        text: `🌸 °٩e★｡° * ¡RIVAL SIN SALDO! * °｡*٩e° 🌸\n` +
+                              `🍡 *A tu rival no le alcanza para cubrir esa apuesta~* ✨\n\n` +
+                              `✦ *Saldo del rival:* \`$${walletTarget.toLocaleString('es-CO')} Bolívares\`\n` +
+                              `✦ *Apuesta:* \`$${monto.toLocaleString('es-CO')} Bolívares\`\n` +
+                              `──────────────── 🌸 ────────────────\n` +
+                              `_Con cariño, Yuki_ 🌸`
                     }, { quoted: m });
                 }
 
@@ -80,15 +105,15 @@ module.exports = {
                             return;
                         }
 
-                        await sock.sendMessage(jid, { 
-                            text: `「✿」 DUELO FINALIZADO ⚔️🔥\n\n` +
-                                  `₊˚ˑ༄ El enfrentamiento ha llegado a su fin.\n` +
-                                  `❀ 👑 *Ganador:* @${nombreGanador}\n` +
-                                  `❀ 💀 *Derrotado:* @${nombrePerdedor}\n` +
-                                  `❀ 💰 *Botín arrebatado:* \`+$${monto.toLocaleString('es-CO')} Bolívares\`\n` +
-                                  `───────────────────\n` +
-                                  `❀ _¡Una batalla épica en la red de Yuki!_ 🌸`,
-                            mentions: [sender, targetUser] 
+                        await sock.sendMessage(jid, {
+                            text: `🌸 °٩e★｡° * ¡DUELO TERMINADO! * °｡*٩e° 🌸\n` +
+                                  `🍡 *¡Qué combatazo acabo de ver!~* ✨\n\n` +
+                                  `✦ *Ganador:* @${nombreGanador}\n` +
+                                  `✦ *Derrotado:* @${nombrePerdedor}\n` +
+                                  `✦ *Botín:* \`+$${monto.toLocaleString('es-CO')} Bolívares\`\n` +
+                                  `──────────────── 🌸 ────────────────\n` +
+                                  `_Con cariño, Yuki_ 🌸`,
+                            mentions: [ganador, perdedor]
                         }, { quoted: m });
                     });
                 });
