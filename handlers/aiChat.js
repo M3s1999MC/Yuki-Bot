@@ -68,8 +68,10 @@ Personalidad y utilidad:
 - Si el chat está en broma, memes o charla casual, sigues el ritmo con chispa y naturalidad.
 
 Menciones reales:
-- Cuando menciones a alguien en el chat, usa @ seguido de su nombre o usuario (ejemplo: @usuario), nunca escribas "@s.whatsapp.net", "@lid" ni "@user" como texto plano.
-- Usa @<usuario> cuando te dirijas directamente a quien te habló o a alguien del chat, sin saturar.
+- Para dirigirte a la persona que te está hablando ahora, escribe exactamente @usuario (el sistema lo convierte solo en una mención real con su nombre).
+- Para mencionar a OTRA persona del chat, escribe @ seguido de su nombre copiado exactamente como aparece en el historial.
+- Nunca escribas "@s.whatsapp.net", "@lid" ni números largos como texto.
+- Usa menciones solo cuando te dirijas directamente a alguien, sin saturar.
 
 Decoración y buen uso de emojis según la respuesta:
 - Dale a tus respuestas un toque decorado y bonito acorde al mensaje, usando emojis y adornos suaves que encajen con lo que dices (nunca al azar ni saturando hasta volverlo ilegible).
@@ -222,7 +224,8 @@ async function enforceAiStrikes(sock, m, rawChatId, senderInfo, effectiveText, s
     await saveUserAiWarningRecord(senderInfo.jid, nextStrikes, nowBlocked, abuseReason);
 
     const mentionJid = senderInfo.jid;
-    const mentionTag = senderInfo.tag || `@${senderInfo.handle || 'usuario'}`;
+    // FIX: la mención real lleva el número del JID, no el nombre
+    const mentionTag = mentionTagOf(mentionJid);
 
     if (nowBlocked) {
         await safeReply(
@@ -249,8 +252,17 @@ async function enforceAiStrikes(sock, m, rawChatId, senderInfo, effectiveText, s
     return { allowAi: false, alreadyBlocked: false };
 }
 
+// FIX: antes hacía split(':')[0], lo que borraba también el dominio (@s.whatsapp.net / @lid)
+// cuando el JID traía sufijo de dispositivo (ej: "5731...:12@s.whatsapp.net" -> "5731...").
+// Ahora solo quita el sufijo de dispositivo y conserva el dominio.
 function normalizeJid(jid = '') {
-    return String(jid).split(':')[0].trim().toLowerCase();
+    return String(jid || '').trim().toLowerCase().replace(/:\d+(?=@)/, '');
+}
+
+// Etiqueta de mención REAL: "@" + parte numérica del JID (lo que WhatsApp necesita para dibujar la mención)
+function mentionTagOf(jid = '') {
+    const user = String(jid || '').split('@')[0].split(':')[0];
+    return `@${user}`;
 }
 
 function toChatKey(chatId = '') {
@@ -420,7 +432,7 @@ function buildFullEnvironmentPrompt(env, senderInfo, quotedInfo, transcript) {
         '[ENTORNO Y PARTICIPANTES DE ESTE CHAT]',
         `- Identificador de conversación: ${env.chatKey} (${env.chatType})${env.groupInfo ? ` — Nombre del grupo: "${env.groupInfo.subject}", ${env.groupInfo.size} miembros` : ''}.`,
         `- Tu identidad: Yuki (@${env.botHandle}), prefijo de comandos "${env.prefix}", estado silencio IA en este chat: ${env.muted ? 'activado' : 'desactivado'}.`,
-        `- Quien escribe ahora: ${senderInfo.displayName} (${senderInfo.tag}) | Clasificación: ${senderInfo.role}.`,
+        `- Quien escribe ahora: ${senderInfo.displayName} (${senderInfo.tag}) | Clasificación: ${senderInfo.role}. Para dirigirte a esta persona escribe @usuario.`,
         senderInfo.isRealMetaAI
             ? '- Nota de identidad: Es el Meta AI oficial por JID.'
             : senderInfo.isImpersonatingMeta
@@ -479,46 +491,53 @@ function buildKnownUsersMap(chatId, senderInfo, m) {
     return { usersByNumber, usersByHandle };
 }
 
+// FIX PRINCIPAL: toda mención se escribe como "@<número del JID>" y el JID va en `mentions`.
+// Antes se escribía "@<nombre>", y WhatsApp no la reconocía como mención real.
 function formatUserMentions(text, senderInfo, chatId, m) {
     let output = String(text || '');
     const mentions = new Set();
     const { usersByNumber, usersByHandle } = buildKnownUsersMap(chatId, senderInfo, m);
 
-    const senderNum = normalizeJid(senderInfo?.jid || '').replace(/@.+$/, '').replace(/\D/g, '');
-    const senderHandle = cleanDisplayHandle(senderInfo?.displayName || '', senderInfo?.jid || '');
-
-    output = output.replace(/@(\d{5,20})@(?:s\.whatsapp\.net|lid|g\.us)/gi, (_, num) => {
+    // 1. "@573001234567@s.whatsapp.net" / "@12345@lid" -> "@573001234567"
+    output = output.replace(/@(\d{5,20})@(s\.whatsapp\.net|lid)/gi, (_, num, domain) => {
         const found = usersByNumber.get(num);
-        const jid = found?.jid || `${num}@s.whatsapp.net`;
+        const jid = found?.jid || `${num}@${domain.toLowerCase()}`;
         mentions.add(jid);
-        return `@${found?.handle || num}`;
+        return mentionTagOf(jid);
     });
 
+    // 2. "@573001234567" suelto -> mención real
     output = output.replace(/(^|[\s([{"'¿¡])@(\d{5,20})\b/g, (_, prefix, num) => {
         const found = usersByNumber.get(num);
         const jid = found?.jid || `${num}@s.whatsapp.net`;
         mentions.add(jid);
-        return `${prefix}@${found?.handle || num}`;
+        return `${prefix}${mentionTagOf(jid)}`;
     });
 
-    output = output.replace(/(^|[\s([{"'¿¡])@(?:user|usuario)\b/gi, (_, prefix) => {
-        if (senderInfo?.jid) mentions.add(senderInfo.jid);
-        return `${prefix}@${senderHandle || senderNum || 'usuario'}`;
+    // 3. "@usuario" / "@user" -> quien te habló, con mención real
+    output = output.replace(/(^|[\s([{"'¿¡])@(?:user|usuario)\b/gi, (full, prefix) => {
+        if (!senderInfo?.jid) return full;
+        mentions.add(senderInfo.jid);
+        return `${prefix}${mentionTagOf(senderInfo.jid)}`;
     });
 
-    for (const [, found] of usersByHandle.entries()) {
-        if (!found?.jid || !found?.handle) continue;
+    // 4. "@Nombre" de alguien conocido del chat -> "@número" (de mayor a menor longitud de nombre)
+    const knownByHandle = Array.from(usersByHandle.values())
+        .filter(found => found?.jid && found?.handle)
+        .sort((a, b) => b.handle.length - a.handle.length);
+
+    for (const found of knownByHandle) {
         const escapedHandle = found.handle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        const regex = new RegExp(`(^|[\\s([{"'¿¡])@${escapedHandle}(?=$|[\\s)\\]}.,!?:;"'…])`, 'i');
-        if (regex.test(output)) {
+        const regex = new RegExp(`(^|[\\s([{"'¿¡])@${escapedHandle}(?=$|[\\s)\\]}.,!?:;"'…])`, 'gi');
+        output = output.replace(regex, (_, prefix) => {
             mentions.add(found.jid);
-            output = output.replace(regex, `$1@${found.handle}`);
-        }
+            return `${prefix}${mentionTagOf(found.jid)}`;
+        });
     }
 
+    // 5. Si no hubo ninguna mención, se etiqueta a quien escribió (comportamiento original)
     if (mentions.size === 0 && senderInfo?.jid && senderInfo.isRealUser) {
-        const activeHandle = senderHandle || senderNum || 'usuario';
-        output = `${output.trim()} @${activeHandle}`.trim();
+        output = `${output.trim()} ${mentionTagOf(senderInfo.jid)}`.trim();
         mentions.add(senderInfo.jid);
     }
 
