@@ -935,10 +935,10 @@ async function startYuki() {
             } catch (err) {
                 console.error(`❌ Error ejecutando el comando '${command}':`, err);
                 await safeReply(sock, m.key.remoteJid, { text: pick(frases.errorInterno) }, { quoted: m });
-            }
         }
     });
-    
+}
+
 startYuki().catch(error => {
     console.error('❌ No se pudo iniciar Yuki:', error);
     process.exit(1);
