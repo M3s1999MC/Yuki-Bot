@@ -739,199 +739,206 @@ async function startYuki() {
         });
     });
 
+        const buscarBoton = (obj) => {
+        if (!obj || typeof obj !== 'object') return '';
+        if (obj.selectedButtonId) return obj.selectedButtonId;
+        if (obj.selectedId) return obj.selectedId;
+        if (obj.interactiveResponseMessage?.body?.text) return obj.interactiveResponseMessage.body.text;
+        if (obj.body?.text && (obj.body.text === '!audio' || obj.body.text === '!video')) return obj.body.text;
+        for (const v of Object.values(obj)) {
+            const r = buscarBoton(v);
+            if (r) return r;
+        }
+        return '';
+    };
+
     sock.ev.on('messages.upsert', async ({ messages, type }) => {
-        const m = messages[0];
-        trace(m, 'upsert:recibido', { type, lote: messages.length, chat: m?.key?.remoteJid, fromMe: Boolean(m?.key?.fromMe) });
         if (messages.length > 1) {
-            console.warn(`⚠️ [upsert] Llegó un lote de ${messages.length} mensajes; solo se procesa el primero como comando (ids: ${messages.map(x => String(x?.key?.id || '').slice(-6)).join(', ')}).`);
+            console.log(`ℹ️ [upsert] Llegó un lote de ${messages.length} mensajes; se procesarán todos (ids: ${messages.map(x => String(x?.key?.id || '').slice(-6)).join(', ')}).`);
         }
+
         const recordStartedAt = Date.now();
-        await recordGroupMessages(db, sock, messages).catch(e => console.error('Error recordGroupMessages:', e.message));
-        const recordMs = Date.now() - recordStartedAt;
-        if (recordMs > 1500) {
-            console.warn(`⚠️ [upsert] recordGroupMessages tardó ${recordMs} ms; este await bloquea el procesamiento del comando.`);
-        }
-        if (!m.message) {
-            trace(m, 'upsert:descartado', 'sin m.message (stub/protocolo/recibo)');
-            return;
-        }
-        const sender = getMessageSenderJid(m, sock);
-        const isMetaAI = isMetaAIMessage(m, sender);
-        if (!sender) {
-            console.error('❌ No se pudo identificar al remitente; se omite el mensaje para proteger las cuentas.');
-            return;
-        }
-        trace(m, 'upsert:remitente', sender);
+        recordGroupMessages(db, sock, messages)
+            .then(() => {
+                const recordMs = Date.now() - recordStartedAt;
+                if (recordMs > 1500) {
+                    console.warn(`⚠️ [upsert] recordGroupMessages tardó ${recordMs} ms (se ejecuta en segundo plano, no bloquea comandos).`);
+                }
+            })
+            .catch(e => console.error('Error recordGroupMessages:', e.message));
 
-        function buscarBoton(obj) {
-            if (!obj || typeof obj !== 'object') return '';
-            if (obj.selectedButtonId) return obj.selectedButtonId;
-            if (obj.selectedId) return obj.selectedId;
-            if (obj.interactiveResponseMessage?.body?.text) return obj.interactiveResponseMessage.body.text;
-            if (obj.body?.text && (obj.body.text === '!audio' || obj.body.text === '!video')) return obj.body.text;
-            for (const v of Object.values(obj)) {
-                const r = buscarBoton(v);
-                if (r) return r;
-            }
-            return '';
-        }
-        const buttonId = buscarBoton(m.message);
+        for (const m of messages) {
+            trace(m, 'upsert:recibido', { type, lote: messages.length, chat: m?.key?.remoteJid, fromMe: Boolean(m?.key?.fromMe) });
 
-        const initialText = buttonId || m.message?.conversation || m.message?.extendedTextMessage?.text || '';
-        const isAfkCommand = /^!(?:afk|ausente)(?:\s|$)/i.test(initialText);
-        const contactName = contactNames.get(sender)
-            || contactNames.get(m.key.participantAlt)
-            || contactNames.get(m.key.remoteJidAlt);
-        db.recordMessageActivity(
-            sender,
-            contactName || m.pushName,
-            {
-                incrementExp: !m.key.fromMe,
-                clearAfk: !m.key.fromMe && !isAfkCommand
-            },
-            err => {
-                if (err) console.error('Error al registrar la actividad del usuario:', err.message);
+            if (!m?.message) {
+                trace(m, 'upsert:descartado', 'sin m.message (stub/protocolo/recibo)');
+                continue;
             }
-        );
-        if (!m.key.fromMe) {
-            const mentionedJids = m.message?.extendedTextMessage?.contextInfo?.mentionedJid || [];
-            for (const mentionedJid of mentionedJids) {
-                const afkKey = `${m.key.remoteJid}:${mentionedJid}`;
-                if (Date.now() - (afkNotified.get(afkKey) || 0) < AFK_NOTICE_INTERVAL_MS) continue;
-                db.get(`SELECT afk_reason, afk_since FROM users WHERE jid = ? AND afk_since IS NOT NULL`, [mentionedJid], async (err, afkUser) => {
-                    if (err) {
-                        console.error('Error al consultar estado AFK:', err.message);
+            const sender = getMessageSenderJid(m, sock);
+            const isMetaAI = isMetaAIMessage(m, sender);
+            if (!sender) {
+                console.error('❌ No se pudo identificar al remitente; se omite el mensaje para proteger las cuentas.');
+                continue;
+            }
+            trace(m, 'upsert:remitente', sender);
+
+            const buttonId = buscarBoton(m.message);
+
+            const initialText = buttonId || m.message?.conversation || m.message?.extendedTextMessage?.text || '';
+            const isAfkCommand = /^!(?:afk|ausente)(?:\s|$)/i.test(initialText);
+            const contactName = contactNames.get(sender)
+                || contactNames.get(m.key.participantAlt)
+                || contactNames.get(m.key.remoteJidAlt);
+            db.recordMessageActivity(
+                sender,
+                contactName || m.pushName,
+                {
+                    incrementExp: !m.key.fromMe,
+                    clearAfk: !m.key.fromMe && !isAfkCommand
+                },
+                err => {
+                    if (err) console.error('Error al registrar la actividad del usuario:', err.message);
+                }
+            );
+            if (!m.key.fromMe) {
+                const mentionedJids = m.message?.extendedTextMessage?.contextInfo?.mentionedJid || [];
+                for (const mentionedJid of mentionedJids) {
+                    const afkKey = `${m.key.remoteJid}:${mentionedJid}`;
+                    if (Date.now() - (afkNotified.get(afkKey) || 0) < AFK_NOTICE_INTERVAL_MS) continue;
+                    db.get(`SELECT afk_reason, afk_since FROM users WHERE jid = ? AND afk_since IS NOT NULL`, [mentionedJid], async (err, afkUser) => {
+                        if (err) {
+                            console.error('Error al consultar estado AFK:', err.message);
+                            return;
+                        }
+                        if (!afkUser) return;
+                        afkNotified.set(afkKey, Date.now());
+                        const elapsed = Math.max(0, Date.now() - afkUser.afk_since);
+                        const minutes = Math.floor(elapsed / 60000);
+                        const away = minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h`;
+                        await safeReply(sock, m.key.remoteJid, {
+                            text: frases.afk(mentionedJid, away, afkUser.afk_reason),
+                            mentions: [mentionedJid]
+                        }, { quoted: m });
+                    });
+                }
+            }
+            const msgContent = getMessageContent(m.message);
+            const messageType = Object.keys(msgContent)[0];
+            let body = messageType === 'conversation' ? msgContent.conversation :
+                         messageType === 'extendedTextMessage' ? msgContent.extendedTextMessage.text :
+                         messageType === 'imageMessage' ? msgContent.imageMessage.caption :
+                         messageType === 'videoMessage' ? msgContent.videoMessage.caption : '';
+            if (buttonId) {
+                body = buttonId;
+            }
+            if (!body || typeof body !== 'string') {
+                trace(m, 'upsert:descartado', { motivo: 'sin texto extraíble', tipo: messageType });
+                continue;
+            }
+            trace(m, 'upsert:texto', { tipo: messageType, body: body.slice(0, 60) });
+
+            if (isMetaAI) {
+                console.log('💗 [Yuki] Mensaje de Meta AI verificado por JID:', sender);
+            }
+
+            if (
+                !m.key.fromMe &&
+                !m.key.remoteJid.endsWith('@g.us') &&
+                !isMetaAI &&
+                isMarriageProposal(body)
+            ) {
+                await safeReply(sock, m.key.remoteJid, { text: META_AI_REJECTION }, { quoted: m });
+                continue;
+            }
+
+            if (m.key.remoteJid.endsWith('@g.us') && /(?:chat\.whatsapp\.com\/|whatsapp\.com\/channel\/)/i.test(body)) {
+                db.getSafeGroup(m.key.remoteJid, async (settingsErr, settings) => {
+                    if (settingsErr) {
+                        console.error('Error al consultar protección antilink:', settingsErr.message);
                         return;
                     }
-                    if (!afkUser) return;
-                    afkNotified.set(afkKey, Date.now());
-                    const elapsed = Math.max(0, Date.now() - afkUser.afk_since);
-                    const minutes = Math.floor(elapsed / 60000);
-                    const away = minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h`;
-                    await safeReply(sock, m.key.remoteJid, {
-                        text: frases.afk(mentionedJid, away, afkUser.afk_reason),
-                        mentions: [mentionedJid]
-                    }, { quoted: m });
+                    if (!settings.antilink) return;
+                    try {
+                        const metadata = await sock.groupMetadata(m.key.remoteJid);
+                        const participant = metadata.participants.find(item =>
+                            [item.id, item.jid, item.lid, item.phoneNumber].filter(Boolean).includes(sender)
+                        );
+                        if (participant?.admin) return;
+                        await sock.sendMessage(m.key.remoteJid, { delete: m.key });
+                        await safeReply(sock, m.key.remoteJid, {
+                            text: frases.linkEliminado(sender),
+                            mentions: [sender]
+                        }, { quoted: m });
+                    } catch (antilinkErr) {
+                        console.error('Error al moderar enlace del grupo:', antilinkErr);
+                        await safeReply(sock, m.key.remoteJid, { text: pick(frases.noPudeModerar) }, { quoted: m });
+                    }
                 });
             }
-        }
-        const msgContent = getMessageContent(m.message);
-        const messageType = Object.keys(msgContent)[0];
-        let body = messageType === 'conversation' ? msgContent.conversation :
-                     messageType === 'extendedTextMessage' ? msgContent.extendedTextMessage.text :
-                     messageType === 'imageMessage' ? msgContent.imageMessage.caption :
-                     messageType === 'videoMessage' ? msgContent.videoMessage.caption : '';
-        if (buttonId) {
-            body = buttonId;
-        }
-        if (!body || typeof body !== 'string') {
-            trace(m, 'upsert:descartado', { motivo: 'sin texto extraíble', tipo: messageType });
-            return;
-        }
-        trace(m, 'upsert:texto', { tipo: messageType, body: body.slice(0, 60) });
+            if (!isMetaAI && !m.key.fromMe && !m.key.remoteJid.endsWith('@g.us') && !body.startsWith(PREFIX) && practiceSessions.sessions.has(sender)) {
+                const replyText = practiceSessions.respond(body, practiceSessions.sessions.get(sender));
+                await safeReply(sock, m.key.remoteJid, { text: `「✿」 ${replyText}` }, { quoted: m });
+                continue;
+            }
 
-        if (isMetaAI) {
-            console.log('💗 [Yuki] Mensaje de Meta AI verificado por JID:', sender);
-        }
+            const isGroupChat = m.key.remoteJid.endsWith('@g.us');
+            const allowedPrefixes = isGroupChat ? await getGroupPrefixes(db, m.key.remoteJid) : [PREFIX];
+            const usedPrefix = pickUsedPrefix(body, allowedPrefixes)
+                || (isGroupChat && isRescueCommand(body) ? PREFIX : null);
+            trace(m, 'upsert:prefijo', { permitidos: allowedPrefixes, usado: usedPrefix });
 
-        if (
-            !m.key.fromMe &&
-            !m.key.remoteJid.endsWith('@g.us') &&
-            !isMetaAI &&
-            isMarriageProposal(body)
-        ) {
-            await safeReply(sock, m.key.remoteJid, { text: META_AI_REJECTION }, { quoted: m });
-            return;
-        }
+            if (!usedPrefix) {
+                trace(m, 'upsert:a-IA-conversacional', 'el texto no empieza con ningún prefijo permitido');
+                await handleConversationalAI(sock, m, body, safeReply, {
+                    senderJid: sender,
+                    isMetaAI,
+                    metaAIJid: META_AI_JID
+                });
+                continue;
+            }
+            const args = body.slice(usedPrefix.length).trim().split(/ +/);
+            const command = args.shift().toLowerCase();
 
-        if (m.key.remoteJid.endsWith('@g.us') && /(?:chat\.whatsapp\.com\/|whatsapp\.com\/channel\/)/i.test(body)) {
-            db.getSafeGroup(m.key.remoteJid, async (settingsErr, settings) => {
-                if (settingsErr) {
-                    console.error('Error al consultar protección antilink:', settingsErr.message);
-                    return;
-                }
-                if (!settings.antilink) return;
-                try {
-                    const metadata = await sock.groupMetadata(m.key.remoteJid);
-                    const participant = metadata.participants.find(item =>
-                        [item.id, item.jid, item.lid, item.phoneNumber].filter(Boolean).includes(sender)
-                    );
-                    if (participant?.admin) return;
-                    await sock.sendMessage(m.key.remoteJid, { delete: m.key });
-                    await safeReply(sock, m.key.remoteJid, {
-                        text: frases.linkEliminado(sender),
-                        mentions: [sender]
-                    }, { quoted: m });
-                } catch (antilinkErr) {
-                    console.error('Error al moderar enlace del grupo:', antilinkErr);
-                    await safeReply(sock, m.key.remoteJid, { text: pick(frases.noPudeModerar) }, { quoted: m });
-                }
-            });
-        }
-        if (!isMetaAI && !m.key.fromMe && !m.key.remoteJid.endsWith('@g.us') && !body.startsWith(PREFIX) && practiceSessions.sessions.has(sender)) {
-            const replyText = practiceSessions.respond(body, practiceSessions.sessions.get(sender));
-            await safeReply(sock, m.key.remoteJid, { text: `「✿」 ${replyText}` }, { quoted: m });
-            return;
-        }
+            if (!m.key.fromMe && onCooldown(sender)) {
+                drop(m, 'cooldown-por-usuario', { comando: command, sender });
+                continue;
+            }
 
-        const isGroupChat = m.key.remoteJid.endsWith('@g.us');
-        const allowedPrefixes = isGroupChat ? await getGroupPrefixes(db, m.key.remoteJid) : [PREFIX];
-        const usedPrefix = pickUsedPrefix(body, allowedPrefixes)
-            || (isGroupChat && isRescueCommand(body) ? PREFIX : null);
-        trace(m, 'upsert:prefijo', { permitidos: allowedPrefixes, usado: usedPrefix });
+            if (command === 'yukirefresh' || command === 'ykopt' || command === 'purgar') {
+                const stats = await optimizeYukiBot();
+                console.log(`⚡ [YukiRefresh] Optimizada en ${stats.elapsedMs} ms | Heap: ${stats.heapMb} MB | RSS: ${stats.rssMb} MB`);
+                await safeReply(
+                    sock,
+                    m.key.remoteJid,
+                    {
+                        text: `⚡ *Yuki refrescada y optimizada* (${stats.elapsedMs} ms)\n• Cola limpiada: *${stats.droppedQueuedTasks}* tareas\n• Heap liberado: *${stats.freedMb} MB*\n• Heap actual: *${stats.heapMb} MB* | RSS: *${stats.rssMb} MB*\n• GC forzado: *${stats.gcTriggered ? 'Sí' : 'No (--expose-gc)'}*`
+                    },
+                    { quoted: m }
+                );
+                continue;
+            }
 
-        if (!usedPrefix) {
-            trace(m, 'upsert:a-IA-conversacional', 'el texto no empieza con ningún prefijo permitido');
-            await handleConversationalAI(sock, m, body, safeReply, {
-                senderJid: sender,
-                isMetaAI,
-                metaAIJid: META_AI_JID
-            });
-            return;
-        }
-        const args = body.slice(usedPrefix.length).trim().split(/ +/);
-        const command = args.shift().toLowerCase();
-
-        if (!m.key.fromMe && onCooldown(sender)) {
-            drop(m, 'cooldown-por-usuario', { comando: command, sender });
-            return;
-        }
-
-        if (command === 'yukirefresh' || command === 'ykopt' || command === 'purgar') {
-            const stats = await optimizeYukiBot();
-            console.log(`⚡ [YukiRefresh] Optimizada en ${stats.elapsedMs} ms | Heap: ${stats.heapMb} MB | RSS: ${stats.rssMb} MB`);
-            await safeReply(
-                sock,
-                m.key.remoteJid,
-                {
-                    text: `⚡ *Yuki refrescada y optimizada* (${stats.elapsedMs} ms)\n• Cola limpiada: *${stats.droppedQueuedTasks}* tareas\n• Heap liberado: *${stats.freedMb} MB*\n• Heap actual: *${stats.heapMb} MB* | RSS: *${stats.rssMb} MB*\n• GC forzado: *${stats.gcTriggered ? 'Sí' : 'No (--expose-gc)'}*`
-                },
-                { quoted: m }
-            );
-            return;
-        }
-
-        console.log(`📥 [Comando recibido]: ${command} de @${sender.split('@')[0]}`);
-        try {
-            const ctx = {
-                sock,
-                m,
-                msg: m,
-                body,
-                usedPrefix,
-                command,
-                args,
-                sender,
-                reply: (content, options) => safeReply(sock, m.key.remoteJid, content, { quoted: m, ...options })
-            };
-            await handler.handle(sock, m, body, usedPrefix, command, args, ctx);
-        } catch (err) {
-            console.error(`❌ Error ejecutando el comando '${command}':`, err);
-            await safeReply(sock, m.key.remoteJid, { text: pick(frases.errorInterno) }, { quoted: m });
+            console.log(`📥 [Comando recibido]: ${command} de @${sender.split('@')[0]}`);
+            try {
+                const ctx = {
+                    sock,
+                    m,
+                    msg: m,
+                    body,
+                    usedPrefix,
+                    command,
+                    args,
+                    sender,
+                    reply: (content, options) => safeReply(sock, m.key.remoteJid, content, { quoted: m, ...options })
+                };
+                await handler.handle(sock, m, body, usedPrefix, command, args, ctx);
+            } catch (err) {
+                console.error(`❌ Error ejecutando el comando '${command}':`, err);
+                await safeReply(sock, m.key.remoteJid, { text: pick(frases.errorInterno) }, { quoted: m });
+            }
         }
     });
-}
-
+    
 startYuki().catch(error => {
     console.error('❌ No se pudo iniciar Yuki:', error);
     process.exit(1);
