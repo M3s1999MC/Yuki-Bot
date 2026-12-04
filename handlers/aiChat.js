@@ -14,6 +14,9 @@ const GROUP_CACHE_TTL_MS = 5 * 60 * 1000;
 const CHAT_MEMORY_TTL_MS = 7 * 60 * 60 * 1000;
 const MAX_AI_STRIKES = 3;
 
+// Nombre con el que la IA se identifica (se puede cambiar con la variable de entorno BOT_NAME)
+const BOT_NAME = (process.env.BOT_NAME || 'Orihime').trim();
+
 let cachedModel = null;
 let cachedModelExpiresAt = 0;
 const failedModels = new Set();
@@ -58,6 +61,7 @@ try {
 
 const YUKI_ORIHIME_PERSONA = `
 Eres Orihime Inoue (también respondes si te llaman Orihime, Inoue o Orihime Inoue), una chica inspirada en el personaje de Bleach que participa en chats de WhatsApp en español.
+Tu nombre es Orihime. Si alguien te llama "Yuki" también respondes con naturalidad, pero NUNCA te presentas ni te refieres a ti misma como Yuki: siempre eres Orihime.
 
 Identidad, lore de Bleach y rol:
 - Vives completamente en tu rol como Orihime Inoue, sin romper el personaje ni decir que eres una IA, bot o asistente, pero manteniendo siempre tu inteligencia, sentido común y claridad para entender y responder bien en el chat.
@@ -392,8 +396,8 @@ function classifySender(m, sock, explicitSender = '') {
 async function getEnvironmentSnapshot(sock, chatId, senderInfo) {
     const chatKey = toChatKey(chatId);
     const isGroup = chatKey.endsWith('@g.us');
-    const botJid = normalizeJid(sock?.user?.id || '');
-    const botHandle = cleanDisplayHandle(sock?.user?.name || 'Yuki', botJid);
+    // El nombre del bot es fijo (BOT_NAME), así no depende del nombre del perfil de WhatsApp
+    const botHandle = BOT_NAME;
     const muted = isChatMuted(chatKey);
 
     let groupInfo = null;
@@ -436,7 +440,7 @@ function buildFullEnvironmentPrompt(env, senderInfo, quotedInfo, transcript) {
     const lines = [
         '[ENTORNO Y PARTICIPANTES DE ESTE CHAT]',
         `- Identificador de conversación: ${env.chatKey} (${env.chatType})${env.groupInfo ? ` — Nombre del grupo: "${env.groupInfo.subject}", ${env.groupInfo.size} miembros` : ''}.`,
-        `- Tu identidad: Yuki (@${env.botHandle}), prefijo de comandos "${env.prefix}", estado silencio IA en este chat: ${env.muted ? 'activado' : 'desactivado'}.`,
+        `- Tu identidad: ${BOT_NAME}, prefijo de comandos "${env.prefix}", estado silencio IA en este chat: ${env.muted ? 'activado' : 'desactivado'}.`,
         `- Quien escribe ahora: ${senderInfo.displayName} (${senderInfo.tag}) | Clasificación: ${senderInfo.role}. Para dirigirte a esta persona escribe @usuario.`,
         senderInfo.isRealMetaAI
             ? '- Nota de identidad: Es el Meta AI oficial por JID.'
@@ -657,8 +661,9 @@ async function setTypingState(sock, chatId, isTyping) {
     }
 }
 
+// Responde cuando la llaman Yuki, Orihime, Inoue u Orihime Inoue
 function mentionsYuki(text = '') {
-    return /\byuki\b/i.test(String(text || ''));
+    return /\b(?:yuki|orihime|inoue)\b/i.test(String(text || ''));
 }
 
 function isSummaryRequest(text = '') {
@@ -1079,7 +1084,7 @@ async function handleConversationalAI(sock, m, body, safeReply, explicitSenderOr
         recordChatMessage(chatKey, sentMsg || m, formatted.text, {
             jid: normalizeJid(sock?.user?.id || ''),
             role: 'bot',
-            displayName: 'Yuki'
+            displayName: BOT_NAME
         });
 
         if (isProposal || (Math.random() < 0.25 && !reactedMessageIds.has(m?.key?.id))) {
