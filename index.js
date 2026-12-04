@@ -883,8 +883,6 @@ _Con cariño, Yuki_ 🌸\n`);
                 continue;
             }
             trace(m, 'upsert:texto', { tipo: messageType, body: body.slice(0, 60) });
-            // DIAGNÓSTICO (temporal): deja rastro de cada mensaje de texto recibido. Quítalo cuando encuentres el problema.
-            console.log(`💬 [msg] ${m.key.remoteJid.endsWith('@g.us') ? 'grupo' : 'privado'} | ${body.slice(0, 40)}`);
 
             if (isMetaAI) {
                 console.log('💗 [Yuki] Mensaje de Meta AI verificado por JID:', sender);
