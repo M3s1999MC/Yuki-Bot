@@ -1,6 +1,6 @@
 <div align="center">
 
-# 🌸 Yuki-Bot MD 🌸✨
+# 🌸 Orihime Inoue-Bot MD 🌸✨
 
 *Un bot de WhatsApp multifuncional, modular y con estilo, desarrollado en Node.js.*
 
@@ -23,7 +23,7 @@
 
 ---
 
-### 🌸 Yuki-Bot • Orihime
+### 🌸 Orihime Inoue-Bot • Orihime
 
 Bot multifunción en **Node.js** diseñado para darle vida a grupos y chats en WhatsApp con economía, minijuegos, gacha, perfil, reacciones y herramientas rápidas, cuidando un consumo ligero y estable en el servidor.
 
@@ -519,4 +519,4 @@ Bot multifunción en **Node.js** diseñado para darle vida a grupos y chats en W
 ---
 
 🔒 Copyright y Privacidad
-Este repositorio es de código cerrado (Closed Source). Todos los derechos reservados sobre el código fuente, la estructura y los diseños de los comandos de Yuki-Bot MD. 🌸
+Este repositorio es de código cerrado (Closed Source). Todos los derechos reservados sobre el código fuente, la estructura y los diseños de los comandos de Orihime Inoue-Bot MD. 🌸
