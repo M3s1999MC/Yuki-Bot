@@ -44,6 +44,19 @@ const schema = [
         id SERIAL PRIMARY KEY, owner_jid TEXT, character_name TEXT, series TEXT,
         image_url TEXT, value INTEGER
     )`,
+    `CREATE TABLE IF NOT EXISTS fandom_harem (
+            id SERIAL PRIMARY KEY,
+            owner_jid TEXT NOT NULL,
+            character_id TEXT,
+            character_name TEXT NOT NULL,
+            series TEXT NOT NULL,
+            image_url TEXT,
+            value INTEGER DEFAULT 0,
+            rarity TEXT,
+            claimed_at BIGINT DEFAULT EXTRACT(EPOCH FROM NOW())::BIGINT * 1000,
+            UNIQUE (owner_jid, character_name, series)
+    )`,
+    )`,
     `CREATE TABLE IF NOT EXISTS market (
         id SERIAL PRIMARY KEY, seller_jid TEXT, character_name TEXT, series TEXT,
         image_url TEXT, price INTEGER
