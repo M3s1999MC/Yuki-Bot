@@ -1,0 +1,425 @@
+[
+  {
+    "id": "tadc_01",
+    "name": "Pomni",
+    "fandom": "The Amazing Digital Circus",
+    "fandom_tag": "tadc",
+    "rarity": "Épico",
+    "value": 500,
+    "image": "https://i.pinimg.com/736x/36/61/db/3661dbfd29d9bf1e22346865caa69c09.jpg"
+  },
+  {
+    "id": "tadc_02",
+    "name": "Jax",
+    "fandom": "The Amazing Digital Circus",
+    "fandom_tag": "tadc",
+    "rarity": "Épico",
+    "value": 500,
+    "image": "https://i.pinimg.com/736x/c0/2b/0b/c02b0b77da19e63b3a41a31ade8cefdf.jpg"
+  },
+  {
+    "id": "tadc_03",
+    "name": "Caine",
+    "fandom": "The Amazing Digital Circus",
+    "fandom_tag": "tadc",
+    "rarity": "Mítico",
+    "value": 850,
+    "image": "https://i.pinimg.com/736x/99/00/56/990056d2548e5770306d44dc99d4bab1.jpg"
+  },
+  {
+    "id": "tadc_04",
+    "name": "Ragatha",
+    "fandom": "The Amazing Digital Circus",
+    "fandom_tag": "tadc",
+    "rarity": "Raro",
+    "value": 300,
+    "image": "https://i.pinimg.com/736x/59/24/7e/59247eed77b315994e51e13554d61bbf.jpg"
+  },
+  {
+    "id": "tadc_05",
+    "name": "Gangle",
+    "fandom": "The Amazing Digital Circus",
+    "fandom_tag": "tadc",
+    "rarity": "Común",
+    "value": 150,
+    "image": "https://i.pinimg.com/736x/e0/93/c8/e093c87861b9ed9e1654a117ec8de488.jpg"
+  },
+  {
+    "id": "tadc_06",
+    "name": "Kinger",
+    "fandom": "The Amazing Digital Circus",
+    "fandom_tag": "tadc",
+    "rarity": "Raro",
+    "value": 300,
+    "image": "https://i.pinimg.com/736x/7a/8a/ad/7a8aada86e219f0ff6346fabb5af5f1a.jpg"
+  },
+  {
+    "id": "md_01",
+    "name": "Uzi Doorman",
+    "fandom": "Murder Drones",
+    "fandom_tag": "murder",
+    "rarity": "Épico",
+    "value": 500,
+    "image": "https://i.pinimg.com/736x/97/f0/52/97f05297a18b3a19b5a850b5a0c17119.jpg"
+  },
+  {
+    "id": "md_02",
+    "name": "Serial Designation N",
+    "fandom": "Murder Drones",
+    "fandom_tag": "murder",
+    "rarity": "Épico",
+    "value": 500,
+    "image": "https://i.pinimg.com/736x/e5/28/29/e52829b0f5c23ae97612c15e97b1a98e.jpg"
+  },
+  {
+    "id": "md_03",
+    "name": "Serial Designation V",
+    "fandom": "Murder Drones",
+    "fandom_tag": "murder",
+    "rarity": "Raro",
+    "value": 300,
+    "image": "https://i.pinimg.com/1200x/e3/2c/38/e32c383dfdb87e3d5ca44401b74210ec.jpg"
+  },
+  {
+    "id": "md_04",
+    "name": "Cyn",
+    "fandom": "Murder Drones",
+    "fandom_tag": "murder",
+    "rarity": "Mítico",
+    "value": 850,
+    "image": "https://i.pinimg.com/736x/39/6a/3a/396a3a3997106efc8b7ea4bf1e16bcaf.jpg"
+  },
+  {
+    "id": "hk_01",
+    "name": "The Knight",
+    "fandom": "Hollow Knight",
+    "fandom_tag": "hollow",
+    "rarity": "Épico",
+    "value": 500,
+    "image": "https://i.pinimg.com/736x/a0/5e/5d/a05e5d14ff401f9a68180bff4de8a2bf.jpg"
+  },
+  {
+    "id": "hk_02",
+    "name": "Hornet",
+    "fandom": "Hollow Knight",
+    "fandom_tag": "hollow",
+    "rarity": "Épico",
+    "value": 500,
+    "image": "https://i.pinimg.com/736x/6b/a5/9b/6ba59b47c17e458f5708aa74b49f41ed.jpg"
+  },
+  {
+    "id": "hk_03",
+    "name": "Quirrel",
+    "fandom": "Hollow Knight",
+    "fandom_tag": "hollow",
+    "rarity": "Común",
+    "value": 150,
+    "image": "https://i.pinimg.com/736x/5f/57/f2/5f57f261240681f7ab4806b56ae31e1a.jpg"
+  },
+  {
+    "id": "hk_04",
+    "name": "Grimm",
+    "fandom": "Hollow Knight",
+    "fandom_tag": "hollow",
+    "rarity": "Mítico",
+    "value": 850,
+    "image": "https://i.pinimg.com/736x/53/e7/f0/53e7f0510c6ca170a475ddac0eebb6c4.jpg"
+  },
+  {
+    "id": "cup_01",
+    "name": "Cuphead",
+    "fandom": "Cuphead",
+    "fandom_tag": "cuphead",
+    "rarity": "Raro",
+    "value": 300,
+    "image": "https://i.pinimg.com/736x/24/9f/65/249f65e8a98bba03304415efdabef8b7.jpg"
+  },
+  {
+    "id": "cup_02",
+    "name": "Mugman",
+    "fandom": "Cuphead",
+    "fandom_tag": "cuphead",
+    "rarity": "Raro",
+    "value": 300,
+    "image": "https://i.pinimg.com/736x/3b/bd/d0/3bbdd001ebc624bdf3e4766a242dfac6.jpg"
+  },
+  {
+    "id": "cup_03",
+    "name": "Ms. Chalice",
+    "fandom": "Cuphead",
+    "fandom_tag": "cuphead",
+    "rarity": "Épico",
+    "value": 500,
+    "image": "https://i.pinimg.com/736x/e1/27/39/e1273927aed196c45d9f82826dfda4ff.jpg"
+  },
+  {
+    "id": "cup_04",
+    "name": "King Dice",
+    "fandom": "Cuphead",
+    "fandom_tag": "cuphead",
+    "rarity": "Épico",
+    "value": 500,
+    "image": "https://i.pinimg.com/1200x/cb/75/be/cb75be16f17eb6e40fd8c8527ea49e0d.jpg"
+  },
+  {
+    "id": "cup_05",
+    "name": "The Devil",
+    "fandom": "Cuphead",
+    "fandom_tag": "cuphead",
+    "rarity": "Mítico",
+    "value": 850,
+    "image": "https://i.pinimg.com/736x/5a/8e/1e/5a8e1e0ec146ca1fe159fca2b63fb891.jpg"
+  },
+  {
+    "id": "portal_01",
+    "name": "Chell",
+    "fandom": "Portal",
+    "fandom_tag": "portal",
+    "rarity": "Raro",
+    "value": 300,
+    "image": "https://i.pinimg.com/1200x/a6/b3/5a/a6b35a4d91d288df8140ba22b6d8d610.jpg"
+  },
+  {
+    "id": "portal_02",
+    "name": "GLaDOS",
+    "fandom": "Portal",
+    "fandom_tag": "portal",
+    "rarity": "Mítico",
+    "value": 850,
+    "image": "https://i.pinimg.com/736x/b8/76/ab/b876abc8a5a8e38354d48b82fbed1e33.jpg"
+  },
+  {
+    "id": "portal_03",
+    "name": "Wheatley",
+    "fandom": "Portal",
+    "fandom_tag": "portal",
+    "rarity": "Épico",
+    "value": 500,
+    "image": "https://i.pinimg.com/736x/22/b4/50/22b450cefb261c842eb82410dff14b4d.jpg"
+  },
+  {
+    "id": "portal_04",
+    "name": "Turret (Torreta)",
+    "fandom": "Portal",
+    "fandom_tag": "portal",
+    "rarity": "Común",
+    "value": 150,
+    "image": "https://i.pinimg.com/736x/ee/d0/ab/eed0abf8c14f588df9ceb64e93157145.jpg"
+  },
+  {
+    "id": "ena_01",
+    "name": "ENA",
+    "fandom": "ENA",
+    "fandom_tag": "ena",
+    "rarity": "Épico",
+    "value": 500,
+    "image": "https://i.pinimg.com/736x/1b/7d/52/1b7d52d4703998383309236e70ed0fcb.jpg"
+  },
+  {
+    "id": "ena_02",
+    "name": "Moony",
+    "fandom": "ENA",
+    "fandom_tag": "ena",
+    "rarity": "Raro",
+    "value": 300,
+    "image": "https://i.pinimg.com/736x/23/e3/79/23e379c1acf7c928d2c23d980530ac5a.jpg"
+  },
+  {
+    "id": "ena_03",
+    "name": "Froggy",
+    "fandom": "ENA",
+    "fandom_tag": "ena",
+    "rarity": "Común",
+    "value": 150,
+    "image": "https://i.pinimg.com/736x/01/d4/0a/01d40ab05054f9d8461a47ebd69f5893.jpg"
+  },
+  {
+    "id": "spooky_01",
+    "name": "Skid",
+    "fandom": "Spooky Month",
+    "fandom_tag": "spooky",
+    "rarity": "Raro",
+    "value": 300,
+    "image": "https://i.pinimg.com/736x/50/e8/1e/50e81eb7a13272923c180110845b3205.jpg"
+  },
+  {
+    "id": "spooky_02",
+    "name": "Pump",
+    "fandom": "Spooky Month",
+    "fandom_tag": "spooky",
+    "rarity": "Raro",
+    "value": 300,
+    "image": "https://i.pinimg.com/736x/99/2b/1a/992b1a81910051b6cc5a7aabaea1ad71.jpg"
+  },
+  {
+    "id": "spooky_03",
+    "name": "Lila",
+    "fandom": "Spooky Month",
+    "fandom_tag": "spooky",
+    "rarity": "Común",
+    "value": 150,
+    "image": "https://i.pinimg.com/736x/3c/d2/53/3cd2530cff83f78c782c1b814d212df2.jpg"
+  },
+  {
+    "id": "spooky_04",
+    "name": "Bob Velseb",
+    "fandom": "Spooky Month",
+    "fandom_tag": "spooky",
+    "rarity": "Mítico",
+    "value": 850,
+    "image": "https://i.pinimg.com/736x/2e/9f/82/2e9f828999bb1a216b0242ea6e9e5322.jpg"
+  },
+  {
+    "id": "fpe_01",
+    "name": "Miss Circle",
+    "fandom": "Fundamental Paper Education",
+    "fandom_tag": "fpe",
+    "rarity": "Mítico",
+    "value": 850,
+    "image": "https://i.pinimg.com/736x/df/de/2e/dfde2e842482e7410f304559210e441b.jpg"
+  },
+  {
+    "id": "fpe_02",
+    "name": "Claire",
+    "fandom": "Fundamental Paper Education",
+    "fandom_tag": "fpe",
+    "rarity": "Raro",
+    "value": 300,
+    "image": "https://i.pinimg.com/736x/6f/92/66/6f926629af83a6abfed70e021fa7cd7c.jpg"
+  },
+  {
+    "id": "fpe_03",
+    "name": "Engel",
+    "fandom": "Fundamental Paper Education",
+    "fandom_tag": "fpe",
+    "rarity": "Común",
+    "value": 150,
+    "image": "https://i.pinimg.com/736x/73/17/da/7317dad7f27fd60da72fe4854d64db6f.jpg"
+  },
+  {
+    "id": "fpe_04",
+    "name": "Oliver",
+    "fandom": "Fundamental Paper Education",
+    "fandom_tag": "fpe",
+    "rarity": "Épico",
+    "value": 500,
+    "image": "https://i.pinimg.com/736x/1b/d0/af/1bd0af51ae7774e11d5c7cb542a76ec1.jpg"
+  },
+  {
+    "id": "buckshot_01",
+    "name": "The Dealer",
+    "fandom": "Buckshot Roulette",
+    "fandom_tag": "buckshot",
+    "rarity": "Mítico",
+    "value": 850,
+    "image": "https://i.pinimg.com/736x/b2/34/4e/b2344efc860060a52eed2d7fc4395c96.jpg"
+  },
+  {
+    "id": "parappa_01",
+    "name": "PaRappa",
+    "fandom": "PaRappa the Rapper",
+    "fandom_tag": "parappa",
+    "rarity": "Épico",
+    "value": 500,
+    "image": "https://i.pinimg.com/736x/2f/47/52/2f47527580ce4b1733476c56d2f5de5b.jpg"
+  },
+  {
+    "id": "parappa_02",
+    "name": "Sunny Funny",
+    "fandom": "PaRappa the Rapper",
+    "fandom_tag": "parappa",
+    "rarity": "Raro",
+    "value": 300,
+    "image": "https://i.pinimg.com/736x/08/15/a4/0815a43e1c6a1d6354307f45ed2a9c78.jpg"
+  },
+  {
+    "id": "parappa_03",
+    "name": "PJ Berri",
+    "fandom": "PaRappa the Rapper",
+    "fandom_tag": "parappa",
+    "rarity": "Común",
+    "value": 150,
+    "image": "https://i.pinimg.com/736x/ad/a9/7b/ada97b82116d4b4d76658152a39d4c13.jpg"
+  },
+  {
+    "id": "parappa_04",
+    "name": "Chop Chop Master Onion",
+    "fandom": "PaRappa the Rapper",
+    "fandom_tag": "parappa",
+    "rarity": "Épico",
+    "value": 500,
+    "image": "https://i.pinimg.com/736x/83/c3/fc/83c3fc1ab6aeb5d1707c1c1fcb705654.jpg"
+  },
+  {
+    "id": "bocchi_01",
+    "name": "Hitori Gotoh (Bocchi)",
+    "fandom": "Bocchi the Rock!",
+    "fandom_tag": "bocchi",
+    "rarity": "Épico",
+    "value": 500,
+    "image": "https://i.pinimg.com/1200x/df/da/f4/dfdaf47d4ed46894af844ff5e8e0c0e0.jpg"
+  },
+  {
+    "id": "bocchi_02",
+    "name": "Nijika Ijichi",
+    "fandom": "Bocchi the Rock!",
+    "fandom_tag": "bocchi",
+    "rarity": "Raro",
+    "value": 300,
+    "image": "https://i.pinimg.com/736x/ad/a8/03/ada8030e1eeec078f74b897fe41669b5.jpg"
+  },
+  {
+    "id": "bocchi_03",
+    "name": "Ryo Yamada",
+    "fandom": "Bocchi the Rock!",
+    "fandom_tag": "bocchi",
+    "rarity": "Raro",
+    "value": 300,
+    "image": "https://i.pinimg.com/736x/c9/ac/fa/c9acfa8e4c9965347ac47224469c13fe.jpg"
+  },
+  {
+    "id": "bocchi_04",
+    "name": "Ikuyo Kita",
+    "fandom": "Bocchi the Rock!",
+    "fandom_tag": "bocchi",
+    "rarity": "Común",
+    "value": 150,
+    "image": "https://i.pinimg.com/1200x/04/68/72/04687202758b42b8fbd19cc5086bd0a7.jpg"
+  },
+  {
+    "id": "vocaloid_01",
+    "name": "Hatsune Miku",
+    "fandom": "Vocaloid",
+    "fandom_tag": "vocaloid",
+    "rarity": "Mítico",
+    "value": 850,
+    "image": "https://i.pinimg.com/736x/aa/87/d4/aa87d49b300b31e45feff81b89d5e945.jpg"
+  },
+  {
+    "id": "vocaloid_02",
+    "name": "Kasane Teto",
+    "fandom": "UTAU / SynthV",
+    "fandom_tag": "vocaloid",
+    "rarity": "Épico",
+    "value": 500,
+    "image": "https://i.pinimg.com/736x/be/60/a6/be60a6cb0552e587679401a4c89ef363.jpg"
+  },
+  {
+    "id": "vocaloid_03",
+    "name": "Kagamine Rin",
+    "fandom": "Vocaloid",
+    "fandom_tag": "vocaloid",
+    "rarity": "Raro",
+    "value": 300,
+    "image": "https://i.pinimg.com/736x/54/de/eb/54deeb44445ab053c2d57f86bdb707cf.jpg"
+  },
+  {
+    "id": "vocaloid_04",
+    "name": "Kagamine Len",
+    "fandom": "Vocaloid",
+    "fandom_tag": "vocaloid",
+    "rarity": "Raro",
+    "value": 300,
+    "image": "https://i.pinimg.com/736x/f1/ba/a9/f1baa9f6c132c1d0cb65f94691b6875b.jpg"
+  }
+]
