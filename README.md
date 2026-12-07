@@ -1,6 +1,6 @@
 <div align="center">
 
-# 🌸 Orihime Inoue-Bot MD 🌸✨
+# 🌸 ORIHIME INOUE
 
 *Un bot de WhatsApp multifuncional, modular y con estilo, desarrollado en Node.js.*
 
@@ -23,7 +23,7 @@
 
 ---
 
-### 🌸 Orihime Inoue-Bot • Orihime
+### 🌸 Orihime Inoue Bot | MD
 
 Bot multifunción en **Node.js** diseñado para darle vida a grupos y chats en WhatsApp con economía, minijuegos, gacha, perfil, reacciones y herramientas rápidas, cuidando un consumo ligero y estable en el servidor.
 
