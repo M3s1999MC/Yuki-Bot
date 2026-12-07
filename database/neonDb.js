@@ -56,7 +56,6 @@ const schema = [
             claimed_at BIGINT DEFAULT EXTRACT(EPOCH FROM NOW())::BIGINT * 1000,
             UNIQUE (owner_jid, character_name, series)
     )`,
-    )`,
     `CREATE TABLE IF NOT EXISTS market (
         id SERIAL PRIMARY KEY, seller_jid TEXT, character_name TEXT, series TEXT,
         image_url TEXT, price INTEGER
