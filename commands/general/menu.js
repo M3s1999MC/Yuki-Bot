@@ -1056,7 +1056,7 @@ module.exports = {
 
             const systemPanel = getSystemPanel(sock);
 
-            const menuHeader = `🌸 ˚୨୧⋆｡˚ ⋆ YUKI ⋆ ˚｡⋆୨୧˚ 🌸
+            const menuHeader = `🌸 ˚୨୧⋆｡˚ ⋆ ORIHIME INOUE ⋆ ˚｡⋆୨୧˚ 🌸
 ¿Holaaa? ¿Eres tú, @${userTag}? ¡Qué alegría verte!
 
 Soy Orihime, y este es mi cuadernito de
@@ -1064,7 +1064,7 @@ comandos. Si te pierdes, dime y yo te ayudo,
 ¿sí? No me dejes solita, ¿vale?
 
 ✿ Hecha con amor por: InKra Studios
-✿ Mi casita: Yuki
+✿ Mi casita: Orihime Inoue
 ✿ Comandos: 362
 ${systemPanel}
 ✿ Patrocinamos con amor a: Duvalin 🌸
@@ -1098,7 +1098,7 @@ No te vayas, ¿sí? Te quiero mucho, de verdad.
 
 🍡 Mi canal oficial:
 https://whatsapp.com/channel/0029Vb9AOpk9WtC12RHEEj0Y
-🍡 Canal que Yuki patrocina - Duvalin:
+🍡 Canal que Orihime patrocina - Duvalin:
 https://whatsapp.com/channel/0029Vb92LdaCnA7rdqUbdw38`;
 
             const fullMenuText = menuHeader + menuBody;
